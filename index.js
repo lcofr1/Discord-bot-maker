@@ -84,7 +84,11 @@ client.on(Events.GuildMemberAdd, async (member) => {
   const embed = new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle('أهلاً بك في السيرفر 👋')
-    .setDescription(`مرحباً ${member}، نورت **${member.guild.name}**!`)
+    .setDescription(`مرحباً **${member.user.username}**، نورت السيرفر!`)
     .setThumbnail(member.user.displayAvatarURL())
-    .setTimestamp
-  
+    .setTimestamp();
+
+  await channel.send({ embeds: [embed] });
+});
+
+client.login(TOKEN);
