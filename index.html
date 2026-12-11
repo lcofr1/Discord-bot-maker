@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Discord Bot Maker Pro</title>
+<style>
+:root{--bg:#0b1020;--panel:#121a2d;--panel2:#18233b;--line:#263451;--txt:#eef3ff;--muted:#9aa9c4;--accent:#7289da;--green:#3bc98b;--red:#ff6b78}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 85% 0,#1c2b50 0,transparent 34%),var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,textarea,select{font:inherit}button{cursor:pointer;border:0;border-radius:11px;padding:11px 15px;background:var(--accent);color:white;font-weight:700}button.secondary{background:var(--panel2);border:1px solid var(--line)}button.danger{background:#542634;color:#ffdce0}
+.app{display:grid;grid-template-columns:245px 1fr;min-height:100vh}.side{padding:22px 16px;background:#0d1425;border-left:1px solid var(--line)}.brand{font-size:19px;font-weight:900;margin-bottom:28px;display:flex;gap:10px;align-items:center}.logo{background:#7289da;border-radius:12px;padding:8px}
+.nav button{width:100%;text-align:right;background:transparent;color:var(--muted);margin:3px 0}.nav button.active,.nav button:hover{background:var(--panel2);color:white}
+main{padding:28px;max-width:1100px;width:100%;margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:24px}.eyebrow{color:#9eafff;font-size:12px;font-weight:800}.muted{color:var(--muted)}h1{font-size:27px;margin:5px 0}h2{font-size:18px;margin:0 0 14px}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.card{background:linear-gradient(145deg,var(--panel),#111a2b);border:1px solid var(--line);border-radius:17px;padding:18px;margin-bottom:15px}.field{display:grid;gap:7px;margin:12px 0}label{font-size:13px;color:#c5d0e5}input,textarea,select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0b1324;color:white;outline:none}textarea{min-height:90px;resize:vertical}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}.notice{border:1px solid #66532b;background:#332b1c;color:#f6dca0;border-radius:12px;padding:12px;font-size:13px;line-height:1.7}.item{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#0d1628;border:1px solid var(--line);padding:12px;border-radius:12px;margin:8px 0}.hidden{display:none}.small{font-size:12px}.pill{font-size:11px;background:#203b36;color:#8ef0c2;padding:5px 9px;border-radius:20px}.status{color:#8ef0c2}.error{color:#ff9ba5}.guild{cursor:pointer}.guild.selected{border-color:var(--accent);background:#1b2945}.cmd{border:1px solid var(--line);padding:12px;border-radius:12px;margin:10px 0;background:#0d1628}
+@media(max-width:760px){.app{grid-template-columns:1fr}.side{border-left:0;border-bottom:1px solid var(--line);padding:12px}.brand{margin:0 0 10px}.nav{display:flex;overflow:auto;gap:5px}.nav button{white-space:nowrap;width:auto}.nav button span{display:none}main{padding:18px}.grid{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="side">
+ <div class="brand"><span class="logo">🤖</span> Bot Maker Pro</div>
+ <div class="nav">
+  <button class="active" data-page="home">🏠 <span>الرئيسية</span></button>
+  <button data-page="guilds">🌐 <span>سيرفراتي</span></button>
+  <button data-page="commands">⌘ <span>الأوامر</span></button>
+  <button data-page="welcome">👋 <span>الترحيب</span></button>
+ </div>
+</aside>
+<main>
+ <div class="top"><div><div class="eyebrow">DISCORD BOT MAKER PRO</div><h1 id="pageTitle">لوحة التحكم</h1><div class="muted small">إدارة بوت Discord من لوحة عربية واحدة.</div></div><div class="row" id="authArea"><a href="/auth/discord"><button>تسجيل الدخول عبر Discord</button></a></div></div>
+ <section id="home" class="page">
+  <div class="card"><h2>مرحباً بك 👋</h2><p>هذه نسخة أولية متصلة بـ Discord OAuth2 و discord.js. سجّل الدخول، أضف البوت إلى سيرفرك، ثم اختر السيرفر لإدارة أوامره ورسالة الترحيب.</p><div id="botStatus" class="pill">جاري فحص اتصال البوت...</div></div>
+  <div class="notice">مهم: تحتاج إنشاء تطبيق وبوت من Discord Developer Portal، ثم إضافة بيانات OAuth2 وBot Token في متغيرات البيئة على الاستضافة. لا تضع التوكن هنا أبداً.</div>
+  <div class="card"><h2>الميزات الحالية</h2><div class="grid"><div class="item">أوامر Slash مخصصة</div><div class="item">أمر /ping و /help</div><div class="item">رسالة ترحيب تلقائية</div><div class="item">حفظ إعدادات كل سيرفر</div></div></div>
+ </section>
+ <section id="guilds" class="page hidden">
+  <div class="card"><div class="row between"><h2>السيرفرات التي يوجد فيها البوت</h2><button class="secondary" onclick="loadGuilds()">تحديث</button></div><div id="guildList" class="muted">سجّل الدخول أولاً.</div></div>
+ </section>
+ <section id="commands" class="page hidden">
+  <div class="card"><h2>إضافة أمر Slash</h2><div class="muted small" id="selectedGuildLabel">اختر سيرفراً من صفحة سيرفراتي أولاً.</div>
+   <div class="field"><label>اسم الأمر (إنجليزي صغير)</label><input id="cmdName" placeholder="rules"></div>
+   <div class="field"><label>وصف الأمر</label><input id="cmdDescription" placeholder="عرض قوانين السيرفر"></div>
+   <div class="field"><label>رد البوت</label><textarea id="cmdResponse" placeholder="اكتب الرد الذي يظهر عند استخدام الأمر..."></textarea></div>
+   <button onclick="addCommand()">إضافة الأمر للقائمة</button>
+   <div id="commandsList"></div><button style="margin-top:12px" onclick="saveConfig()">حفظ ونشر أوامر Discord</button>
+  </div>
+ </section>
+ <section id="welcome" class="page hidden">
+  <div class="card"><h2>الترحيب التلقائي</h2><div class="muted small" id="welcomeGuildLabel">اختر سيرفراً أولاً.</div>
+   <label class="row"><input type="checkbox" id="welcomeEnabled" style="width:20px"> تفعيل الترحيب</label>
+   <div class="field"><label>Channel ID لقناة الترحيب</label><input id="welcomeChannelId" placeholder="انسخ معرّف القناة من Discord"></div>
+   <div class="field"><label>رسالة الترحيب</label><textarea id="welcomeMessage">أهلاً {user} نورت السيرفر!</textarea></div>
+   <div class="small muted">المتغيرات: {user} للإشارة إلى العضو، و {server} لاسم السيرفر.</div>
+   <button onclick="saveConfig()">حفظ إعدادات الترحيب</button>
+  </div>
+ </section>
+ <section id="guildHelp" class="card hidden"><div class="notice">إذا لم يظهر سيرفرك: تأكد أن البوت تمت إضافته إليه، وأن حسابك يملك صلاحية Manage Server.</div></section>
+ <p id="message" class="small"></p>
+</main>
+</div>
+<script>
+let me=null, guilds=[], selectedGuild=null, config={commands:[],welcomeEnabled:false,welcomeChannelId:"",welcomeMessage:"أهلاً {user} نورت السيرفر!"};
+const $=id=>document.getElementById(id);
+async function api(url,options={}){const r=await fetch(url,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"حدث خطأ");return d}
+function msg(t,error=false){$("message").textContent=t;$("message").className=error?"small error":"small status"}
+function page(id){document.querySelectorAll(".page").forEach(x=>x.classList.add("hidden"));$(id).classList.remove("hidden");document.querySelectorAll(".nav button").forEach(b=>b.classList.toggle("active",b.dataset.page===id));$("pageTitle").textContent=({home:"لوحة التحكم",guilds:"سيرفراتي",commands:"صانع الأوامر",welcome:"الترحيب"})[id]||"لوحة التحكم"}
+document.querySelectorAll(".nav button").forEach(b=>b.onclick=()=>page(b.dataset.page));
+async function init(){try{const d=await api("/api/me");me=d.user;$("botStatus").textContent=d.botReady?"البوت متصل":"البوت غير متصل حالياً";$("botStatus").className=d.botReady?"pill status":"pill error";
+if(me){$("authArea").innerHTML=`<span class="muted">مرحباً، ${escapeHtml(me.username)}</span><button class="secondary" onclick="logout()">تسجيل خروج</button>`;await loadGuilds()}else{$("authArea").innerHTML='<a href="/auth/discord"><button>تسجيل الدخول عبر Discord</button></a>'}}
+catch(e){msg(e.message,true)}}
+async function logout(){await api("/auth/logout",{method:"POST"});location.reload()}
+async function loadGuilds(){try{const d=await api("/api/guilds");guilds=d.guilds;$("guildList").innerHTML=guilds.length?guilds.map(g=>`<div class="item guild ${selectedGuild===g.id?"selected":""}" onclick="chooseGuild('${g.id}')"><div><b>${escapeHtml(g.name)}</b><div class="small muted">${g.id}</div></div><span class="pill">البوت موجود</span></div>`).join(""):'لا يوجد سيرفر مشترك مع البوت. أضف البوت أولاً من رابط الدعوة في Developer Portal.'}
+catch(e){$("guildList").textContent=e.message}}
+async function chooseGuild(id){selectedGuild=id;const g=guilds.find(x=>x.id===id);$("selectedGuildLabel").textContent="السيرفر المحدد: "+g.name;$("welcomeGuildLabel").textContent="السيرفر المحدد: "+g.name;try{config=await api("/api/config/"+id);renderConfig();page("commands")}catch(e){msg(e.message,true)}}
+function renderConfig(){$("commandsList").innerHTML=(config.commands||[]).map((c,i)=>`<div class="cmd"><div class="row between"><b>/${escapeHtml(c.name)}</b><button class="danger" onclick="removeCommand(${i})">حذف</button></div><div class="small muted">${escapeHtml(c.description||"")}</div><div>${escapeHtml(c.response)}</div></div>`).join("")||'<p class="muted small">لا توجد أوامر مخصصة بعد.</p>';$("welcomeEnabled").checked=!!config.welcomeEnabled;$("welcomeChannelId").value=config.welcomeChannelId||"";$("welcomeMessage").value=config.welcomeMessage||""}
+function addCommand(){if(!selectedGuild)return msg("اختر سيرفراً أولاً.",true);const name=$("cmdName").value.trim().toLowerCase(),description=$("cmdDescription").value.trim(),response=$("cmdResponse").value.trim();if(!/^[a-z0-9_-]{1,32}$/.test(name))return msg("اسم الأمر يجب أن يكون إنجليزياً صغيراً دون مسافات.",true);if(!response)return msg("اكتب رد الأمر.",true);if(["ping","help"].includes(name)||(config.commands||[]).some(c=>c.name===name))return msg("هذا الاسم محجوز أو مستخدم.",true);config.commands.push({name,description,response});$("cmdName").value=$("cmdDescription").value=$("cmdResponse").value="";renderConfig();msg("أضيف الأمر للقائمة. اضغط حفظ ونشر أوامر Discord.");}
+function removeCommand(i){config.commands.splice(i,1);renderConfig()}
+async function saveConfig(){if(!selectedGuild)return msg("اختر سيرفراً أولاً.",true);config.welcomeEnabled=$("welcomeEnabled").checked;config.welcomeChannelId=$("welcomeChannelId").value;config.welcomeMessage=$("welcomeMessage").value;try{await api("/api/config/"+selectedGuild,{method:"PUT",body:JSON.stringify(config)});msg("تم حفظ الإعدادات ونشر أوامر Slash في Discord بنجاح.")}catch(e){msg(e.message,true)}}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+init();
+</script>
+</body></html>
