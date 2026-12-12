@@ -1,4 +1,5 @@
 require('dotenv').config();
+const express = require('express');
 const {
   Client,
   GatewayIntentBits,
@@ -17,6 +18,10 @@ const {
 
 const TOKEN = process.env.DISCORD_TOKEN || 'PUT_YOUR_BOT_TOKEN_HERE';
 const WELCOME_CHANNEL_ID = process.env.WELCOME_CHANNEL_ID || '';
+const PORT = process.env.PORT || 3000;
+
+let botStatus = 'Starting';
+let botTag = 'Not connected yet';
 
 const client = new Client({
   intents: [
@@ -164,6 +169,8 @@ const commands = [
 ].map((c) => c.toJSON());
 
 client.once(Events.ClientReady, async (readyClient) => {
+  botStatus = 'Online';
+  botTag = readyClient.user.tag;
   console.log('Bot ready:', readyClient.user.tag);
   try {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
@@ -260,6 +267,82 @@ client.on(Events.GuildMemberAdd, async (member) => {
     .setDescription('Welcome ' + member.user.username + '!')
     .setThumbnail(member.user.displayAvatarURL());
   await channel.send({ embeds: [embed] });
+});
+
+const app = express();
+app.use(express.json());
+
+const dashboardHtml = [
+  '<!doctype html>',
+  '<html lang="ar" dir="rtl">',
+  '<head>',
+  '<meta charset="utf-8" />',
+  '<meta name="viewport" content="width=device-width,initial-scale=1" />',
+  '<title>Bot Maker Dashboard</title>',
+  '<style>',
+  'body{font-family:sans-serif;background:#11131a;color:#f3f4f6;margin:0;padding:20px}',
+  '.box{max-width:520px;margin:auto;background:#1b1f2b;padding:20px;border-radius:12px}',
+  'input,select,button{width:100%;padding:10px;margin-top:10px;border-radius:8px;border:0;font-size:15px;box-sizing:border-box}',
+  'input,select{background:#262c3d;color:#fff}',
+  'button{background:#5865f2;color:#fff;font-weight:bold;cursor:pointer}',
+  '.status{background:#12151e;padding:12px;border-radius:8px;margin-bottom:14px;font-size:14px}',
+  'pre{background:#0e1017;padding:12px;border-radius:8px;overflow:auto;max-height:240px;font-size:12px;direction:ltr;text-align:left}',
+  '</style>',
+  '</head>',
+  '<body>',
+  '<div class="box">',
+  '<h2>لوحة تحكم صانع البوتات</h2>',
+  '<div class="status" id="statusBox">جاري تحميل الحالة...</div>',
+  '<label>اسم البوت</label>',
+  '<input id="botName" value="SupportBot" />',
+  '<label>المزايا</label>',
+  '<select id="features">',
+  '<option value="ticket">Ticket System (تذاكر)</option>',
+  '<option value="both">Moderation + Welcome</option>',
+  '<option value="mod">Moderation Only</option>',
+  '<option value="welcome">Welcome Only</option>',
+  '</select>',
+  '<button onclick="gen()">توليد الكود</button>',
+  '<h3>index.js</h3>',
+  '<pre id="outIndex"></pre>',
+  '<h3>package.json</h3>',
+  '<pre id="outPkg"></pre>',
+  '</div>',
+  '<script>',
+  'async function loadStatus(){',
+  '  const r = await fetch("/api/status");',
+  '  const s = await r.json();',
+  '  document.getElementById("statusBox").textContent = "الحالة: " + s.status + " | البوت: " + s.tag;',
+  '}',
+  'async function gen(){',
+  '  const name = document.getElementById("botName").value;',
+  '  const features = document.getElementById("features").value;',
+  '  const r = await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,features})});',
+  '  const data = await r.json();',
+  '  document.getElementById("outIndex").textContent = data.indexJs || "";',
+  '  document.getElementById("outPkg").textContent = data.packageJson || "";',
+  '}',
+  'loadStatus(); gen();',
+  '</script>',
+  '</body>',
+  '</html>'
+].join('\n');
+
+app.get('/', (req, res) => {
+  res.type('html').send(dashboardHtml);
+});
+
+app.get('/api/status', (req, res) => {
+  res.json({ status: botStatus, tag: botTag });
+});
+
+app.post('/api/generate', (req, res) => {
+  const { name, features } = req.body || {};
+  res.json(generateBotPackage(name, features));
+});
+
+app.listen(PORT, () => {
+  console.log('Dashboard listening on port', PORT);
 });
 
 client.login(TOKEN);
