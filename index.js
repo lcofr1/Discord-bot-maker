@@ -1,26 +1,10 @@
 const {
   Client,
   GatewayIntentBits,
-  Partials,
-  Collection,
-  REST,
-  Routes,
-  SlashCommandBuilder,
   PermissionFlagsBits,
   ChannelType,
-  EmbedBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
 } = require('discord.js');
 const { registerDashboard } = require('./dashboard');
-
-const TOKEN = process.env.DISCORD_TOKEN || process.env.TOKEN;
-
-if (!TOKEN) {
-  console.error('Missing DISCORD_TOKEN environment variable.');
-  process.exit(1);
-}
 
 const client = new Client({
   intents: [
@@ -30,416 +14,227 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildVoiceStates,
   ],
-  partials: [Partials.Channel, Partials.Message, Partials.User, Partials.GuildMember],
 });
-
-client.commands = new Collection();
 
 const state = {
-  cfg: {
-    channelId: '',
-    roleId: '',
-    title: 'التذاكر',
-    desc: 'اضغط على الزر لفتح تذكرة جديدة.',
-    welcome: 'مرحباً بك {user} في تذكرتك، سيقوم فريق الإدارة بالرد عليك قريباً.',
-    welcomeChannelId: '',
-    welcomeMsg: 'أهلاً بك {user} في {server}! أنت العضو رقم {count}.',
-  },
-  ratings: [],
-  modLogs: [],
+  guildConfigs: {},
 };
 
-function logAction(text) {
-  const t = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  state.modLogs.unshift('[' + t + '] ' + text);
-  if (state.modLogs.length > 30) state.modLogs.pop();
+function parseDurationMs(input) {
+  if (!input) return null;
+  const cleaned = String(input).trim().toLowerCase();
+  const match = cleaned.match(
+    /^(\d+)\s*(s|sec|ث|ثانية|ثواني|m|min|د|دقيقة|دقائق|h|hr|س|ساعة|ساعات|d|day|ي|يوم|أيام)?$/
+  );
+  if (!match) return null;
+
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+
+  const unit = match[2] || 'm';
+  let mult = 60 * 1000;
+  if (['s', 'sec', 'ث', 'ثانية', 'ثواني'].includes(unit)) mult = 1000;
+  else if (['m', 'min', 'د', 'دقيقة', 'دقائق'].includes(unit)) mult = 60 * 1000;
+  else if (['h', 'hr', 'س', 'ساعة', 'ساعات'].includes(unit)) mult = 60 * 60 * 1000;
+  else if (['d', 'day', 'ي', 'يوم', 'أيام'].includes(unit)) mult = 24 * 60 * 60 * 1000;
+
+  const total = amount * mult;
+  const maxMs = 28 * 24 * 60 * 60 * 1000;
+  return total <= maxMs ? total : null;
 }
 
-const commands = [
-  new SlashCommandBuilder()
-    .setName('ticket-panel')
-    .setDescription('إرسال لوحة التذاكر في الروم')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+function formatDurationAr(ms) {
+  const sec = Math.round(ms / 1000);
+  if (sec < 60) return `${sec} ثانية`;
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min} دقيقة`;
+  const hr = Math.round(min / 60);
+  if (hr < 24) return `${hr} ساعة`;
+  const day = Math.round(hr / 24);
+  return `${day} يوم`;
+}
 
-  new SlashCommandBuilder()
-    .setName('rate')
-    .setDescription('إضافة تقييم للسيرفر أو الخدمة')
-    .addIntegerOption((opt) =>
-      opt.setName('stars').setDescription('عدد النجوم من 1 إلى 5').setRequired(true).setMinValue(1).setMaxValue(5)
-    )
-    .addStringOption((opt) =>
-      opt.setName('comment').setDescription('تعليقك أو ملاحظتك').setRequired(false)
-    ),
-
-  new SlashCommandBuilder()
-    .setName('lock')
-    .setDescription('قفل الروم الحالي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
-
-  new SlashCommandBuilder()
-    .setName('unlock')
-    .setDescription('إلغاء قفل الروم الحالي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
-
-  new SlashCommandBuilder()
-    .setName('clear')
-    .setDescription('حذف عدد من الرسائل في الروم الحالي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
-    .addIntegerOption((opt) =>
-      opt.setName('amount').setDescription('عدد الرسائل (1 - 100)').setRequired(true).setMinValue(1).setMaxValue(100)
-    ),
-
-  new SlashCommandBuilder()
-    .setName('timeout')
-    .setDescription('إعطاء تايم أوت لعضو')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true))
-    .addIntegerOption((opt) =>
-      opt.setName('minutes').setDescription('المدة بالدقائق (1 - 40320)').setRequired(true).setMinValue(1).setMaxValue(40320)
-    )
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب').setRequired(false)),
-
-  new SlashCommandBuilder()
-    .setName('untimeout')
-    .setDescription('إلغاء التايم أوت عن عضو')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true)),
-
-  new SlashCommandBuilder()
-    .setName('kick')
-    .setDescription('طرد عضو من السيرفر')
-    .setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب').setRequired(false)),
-
-  new SlashCommandBuilder()
-    .setName('ban')
-    .setDescription('حظر عضو من السيرفر')
-    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب').setRequired(false)),
-
-  new SlashCommandBuilder()
-    .setName('move')
-    .setDescription('سحب عضو إلى روم صوتي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.MoveMembers)
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true))
-    .addChannelOption((opt) =>
-      opt
-        .setName('channel')
-        .setDescription('الروم الصوتي')
-        .addChannelTypes(ChannelType.GuildVoice)
-        .setRequired(true)
-    ),
-];
-
-client.once('ready', async () => {
-  console.log('Online: ' + client.user.tag);
-
-  try {
-    const rest = new REST({ version: '10' }).setToken(TOKEN);
-    await rest.put(Routes.applicationCommands(client.user.id), {
-      body: commands.map((c) => c.toJSON()),
-    });
-    console.log('Slash commands registered.');
-  } catch (err) {
-    console.error('Failed to register slash commands:', err);
+async function resolveMember(message, rawArgs) {
+  if (message.mentions?.members?.first()) {
+    return message.mentions.members.first();
   }
-});
-
-client.on('guildMemberAdd', async (member) => {
-  try {
-    const guild = member.guild;
-    const chId = state.cfg.welcomeChannelId || guild.systemChannelId;
-    const channel =
-      (chId ? await guild.channels.fetch(chId).catch(() => null) : null) ||
-      guild.channels.cache.find(
-        (c) =>
-          c.type === ChannelType.GuildText &&
-          c.permissionsFor(guild.members.me)?.has(PermissionFlagsBits.SendMessages)
-      );
-
-    if (!channel || !channel.isTextBased()) return;
-
-    const template = state.cfg.welcomeMsg || 'أهلاً بك {user} في {server}! أنت العضو رقم {count}.';
-    const content = template
-      .replace(/\{user\}/g, '<@' + member.id + '>')
-      .replace(/\{server\}/g, guild.name)
-      .replace(/\{count\}/g, String(guild.memberCount || 0));
-
-    await channel.send(content);
-  } catch (err) {
-    console.error('Welcome error:', err);
-  }
-});
-
-client.on('interactionCreate', async (interaction) => {
-  try {
-    if (interaction.isButton()) {
-      if (interaction.customId === 'open_ticket') {
-        const guild = interaction.guild;
-        if (!guild) return;
-
-        const existing = guild.channels.cache.find(
-          (c) => c.type === ChannelType.GuildText && c.topic === 'ticket:' + interaction.user.id
-        );
-        if (existing) {
-          return interaction.reply({ content: 'لديك تذكرة مفتوحة بالفعل: <#' + existing.id + '>', ephemeral: true });
-        }
-
-        const overwrites = [
-          { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-          {
-            id: interaction.user.id,
-            allow: [
-              PermissionFlagsBits.ViewChannel,
-              PermissionFlagsBits.SendMessages,
-              PermissionFlagsBits.ReadMessageHistory,
-            ],
-          },
-          {
-            id: client.user.id,
-            allow: [
-              PermissionFlagsBits.ViewChannel,
-              PermissionFlagsBits.SendMessages,
-              PermissionFlagsBits.ManageChannels,
-              PermissionFlagsBits.ReadMessageHistory,
-            ],
-          },
-        ];
-
-        if (state.cfg.roleId) {
-          overwrites.push({
-            id: state.cfg.roleId,
-            allow: [
-              PermissionFlagsBits.ViewChannel,
-              PermissionFlagsBits.SendMessages,
-              PermissionFlagsBits.ReadMessageHistory,
-            ],
-          });
-        }
-
-        const safeName =
-          interaction.user.username
-            .toLowerCase()
-            .replace(/[^a-z0-9_-]/g, '')
-            .slice(0, 15) || interaction.user.id.slice(-4);
-
-        const ticketChannel = await guild.channels.create({
-          name: 'ticket-' + safeName,
-          type: ChannelType.GuildText,
-          topic: 'ticket:' + interaction.user.id,
-          permissionOverwrites: overwrites,
-        });
-
-        const welcomeText = (
-          state.cfg.welcome || 'مرحباً بك {user} في تذكرتك، سيقوم فريق الإدارة بالرد عليك قريباً.'
-        ).replace(/\{user\}/g, '<@' + interaction.user.id + '>');
-
-        const closeRow = new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId('close_ticket').setLabel('إغلاق التذكرة').setStyle(ButtonStyle.Danger)
-        );
-
-        const mentionRole = state.cfg.roleId ? '<@&' + state.cfg.roleId + '>' : '';
-        await ticketChannel.send({
-          content: (mentionRole + ' <@' + interaction.user.id + '>\n' + welcomeText).trim(),
-          components: [closeRow],
-        });
-
-        logAction('تم فتح تذكرة بواسطة ' + interaction.user.tag + ' (#' + ticketChannel.name + ').');
-        return interaction.reply({
-          content: 'تم إنشاء تذكرتك بنجاح: <#' + ticketChannel.id + '>',
-          ephemeral: true,
-        });
-      }
-
-      if (interaction.customId === 'close_ticket') {
-        await interaction.reply({ content: 'سيتم إغلاق التذكرة خلال 3 ثوانٍ...' });
-        const chName = interaction.channel?.name || 'ticket';
-        setTimeout(() => {
-          interaction.channel?.delete().catch(() => {});
-        }, 3000);
-        logAction('تم إغلاق تذكرة #' + chName + ' بواسطة ' + interaction.user.tag + '.');
-      }
-      return;
-    }
-
-    if (!interaction.isChatInputCommand()) return;
-
-    const { commandName } = interaction;
-
-    if (commandName === 'ticket-panel') {
-      const emb = new EmbedBuilder()
-        .setTitle(state.cfg.title || 'التذاكر')
-        .setDescription(state.cfg.desc || 'اضغط على الزر لفتح تذكرة جديدة.')
-        .setColor(0x5865f2);
-
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('open_ticket').setLabel('فتح تذكرة').setStyle(ButtonStyle.Primary)
-      );
-
-      await interaction.channel.send({ embeds: [emb], components: [row] });
-      logAction('تم إرسال لوحة التذاكر عبر /ticket-panel في #' + interaction.channel.name + '.');
-      return interaction.reply({ content: 'تم إرسال لوحة التذاكر بنجاح.', ephemeral: true });
-    }
-
-    if (commandName === 'rate') {
-      const stars = interaction.options.getInteger('stars', true);
-      const comment = interaction.options.getString('comment') || 'بدون تعليق';
-      state.ratings.unshift({
-        stars,
-        comment,
-        by: interaction.user.tag,
-        time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-      });
-      if (state.ratings.length > 40) state.ratings.pop();
-      logAction('تم تسجيل تقييم (' + stars + '/5) عبر /rate من ' + interaction.user.tag + '.');
-      return interaction.reply({
-        content: '⭐'.repeat(stars) + ' **(' + stars + '/5)** — تم تسجيل تقييمك بنجاح: ' + comment,
-      });
-    }
-
-    if (commandName === 'lock') {
-      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: false });
-      logAction('تم قفل #' + interaction.channel.name + ' عبر /lock.');
-      return interaction.reply({ content: 'تم قفل الروم بنجاح.' });
-    }
-
-    if (commandName === 'unlock') {
-      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: null });
-      logAction('تم إلغاء قفل #' + interaction.channel.name + ' عبر /unlock.');
-      return interaction.reply({ content: 'تم إلغاء قفل الروم بنجاح.' });
-    }
-
-    if (commandName === 'clear') {
-      const amount = interaction.options.getInteger('amount', true);
-      const deleted = await interaction.channel.bulkDelete(amount, true);
-      logAction('تم حذف ' + deleted.size + ' رسالة في #' + interaction.channel.name + ' عبر /clear.');
-      return interaction.reply({ content: 'تم حذف ' + deleted.size + ' رسالة.', ephemeral: true });
-    }
-
-    if (commandName === 'timeout') {
-      const user = interaction.options.getUser('user', true);
-      const minutes = interaction.options.getInteger('minutes', true);
-      const reason = interaction.options.getString('reason') || 'بدون سبب';
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member || !member.moderatable) {
-        return interaction.reply({ content: 'تعذر إعطاء التايم أوت لهذا العضو.', ephemeral: true });
-      }
-      await member.timeout(minutes * 60 * 1000, reason);
-      logAction('تم إعطاء ' + user.tag + ' تايم أوت لمدة ' + minutes + ' دقيقة (' + reason + ').');
-      return interaction.reply({ content: 'تم إعطاء ' + user.tag + ' تايم أوت لمدة ' + minutes + ' دقيقة.' });
-    }
-
-    if (commandName === 'untimeout') {
-      const user = interaction.options.getUser('user', true);
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member || !member.moderatable) {
-        return interaction.reply({ content: 'تعذر إلغاء التايم أوت عن هذا العضو.', ephemeral: true });
-      }
-      await member.timeout(null);
-      logAction('تم إلغاء التايم أوت عن ' + user.tag + '.');
-      return interaction.reply({ content: 'تم إلغاء التايم أوت عن ' + user.tag + '.' });
-    }
-
-    if (commandName === 'kick') {
-      const user = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'بدون سبب';
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member || !member.kickable) {
-        return interaction.reply({ content: 'تعذر طرد هذا العضو.', ephemeral: true });
-      }
-      await member.kick(reason);
-      logAction('تم طرد ' + user.tag + ' (' + reason + ').');
-      return interaction.reply({ content: 'تم طرد ' + user.tag + '.' });
-    }
-
-    if (commandName === 'ban') {
-      const user = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'بدون سبب';
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member || !member.bannable) {
-        return interaction.reply({ content: 'تعذر حظر هذا العضو.', ephemeral: true });
-      }
-      await member.ban({ reason });
-      logAction('تم حظر ' + user.tag + ' (' + reason + ').');
-      return interaction.reply({ content: 'تم حظر ' + user.tag + '.' });
-    }
-
-    if (commandName === 'move') {
-      const user = interaction.options.getUser('user', true);
-      const voiceCh = interaction.options.getChannel('channel', true);
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member || !member.voice?.channel) {
-        return interaction.reply({ content: 'العضو غير متواجد في أي روم صوتي.', ephemeral: true });
-      }
-      await member.voice.setChannel(voiceCh);
-      logAction('تم سحب ' + user.tag + ' إلى ' + voiceCh.name + '.');
-      return interaction.reply({ content: 'تم سحب ' + user.tag + ' إلى ' + voiceCh.name + '.' });
-    }
-  } catch (err) {
-    console.error('Interaction error:', err);
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content: 'حدث خطأ أثناء تنفيذ الأمر.', ephemeral: true }).catch(() => {});
-    } else {
-      await interaction.reply({ content: 'حدث خطأ أثناء تنفيذ الأمر.', ephemeral: true }).catch(() => {});
-    }
-  }
-});
+  const m = String(rawArgs || '').match(/\b(\d{17,20})\b/);
+  if (!m) return null;
+  return message.guild.members.fetch(m[1]).catch(() => null);
+}
 
 client.on('messageCreate', async (message) => {
-  if (!message.guild || message.author.bot) return;
+  if (message.author.bot || !message.guild || !message.member) return;
+
   const content = message.content.trim();
+  if (!content) return;
+
   const parts = content.split(/\s+/);
-  const cmd = parts[0];
+  const cmd = parts[0].toLowerCase();
+  const restText = content.slice(parts[0].length).trim();
 
-  try {
-    if (cmd === 'قفل') {
-      if (!message.member?.permissions.has(PermissionFlagsBits.ManageChannels)) return;
-      await message.channel.permissionOverwrites.edit(message.guild.roles.everyone, { SendMessages: false });
-      logAction('تم قفل #' + message.channel.name + ' بالأمر النصي.');
-      return message.reply('تم قفل الروم.');
-    }
+  // 1) فك التايم (قبل فك الروم تماماً)
+  if (
+    content.toLowerCase().startsWith('فك التايم') ||
+    content.toLowerCase().startsWith('فك تايم')
+  ) {
+    const canMod =
+      message.member.permissions.has(PermissionFlagsBits.ModerateMembers) ||
+      message.member.permissions.has(PermissionFlagsBits.Administrator);
+    if (!canMod) return message.reply('❌ لا تملك صلاحية فك التايم.');
 
-    if (cmd === 'فك' || cmd === 'الغاء' || content === 'فتح') {
-      if (!message.member?.permissions.has(PermissionFlagsBits.ManageChannels)) return;
-      await message.channel.permissionOverwrites.edit(message.guild.roles.everyone, { SendMessages: null });
-      logAction('تم إلغاء قفل #' + message.channel.name + ' بالأمر النصي.');
-      return message.reply('تم إلغاء قفل الروم.');
-    }
+    const args = content.replace(/^(فك التايم|فك تايم)\s*/i, '');
+    const target = await resolveMember(message, args);
+    if (!target) return message.reply('❌ منشن العضو أو اكتب الآيدي الخاص به لفك التايم.');
+    if (!target.moderatable) return message.reply('❌ لا أستطيع فك التايم عن هذا العضو بسبب ترتيب الرتب.');
 
-    if (cmd === 'حذف') {
-      if (!message.member?.permissions.has(PermissionFlagsBits.ManageMessages)) return;
-      const num = Math.min(Math.max(Number(parts[1]) || 10, 1), 100);
-      const deleted = await message.channel.bulkDelete(num, true);
-      logAction('تم حذف ' + deleted.size + ' رسالة في #' + message.channel.name + ' بالأمر النصي.');
-      const replyMsg = await message.channel.send('تم حذف ' + deleted.size + ' رسالة.');
-      setTimeout(() => replyMsg.delete().catch(() => {}), 3000);
-      return;
-    }
-
-    if (cmd === 'سحب') {
-      if (!message.member?.permissions.has(PermissionFlagsBits.MoveMembers)) return;
-      const target =
-        message.mentions.members.first() ||
-        (parts[1] ? await message.guild.members.fetch(parts[1]).catch(() => null) : null);
-      const voiceTarget = message.member?.voice?.channel;
-      if (!target || !target.voice?.channel || !voiceTarget) {
-        return message.reply('تأكد من منشن العضو أو كتابة آيديه وتواجدك في روم صوتي.');
-      }
-      await target.voice.setChannel(voiceTarget);
-      logAction('تم سحب ' + target.user.tag + ' إلى ' + voiceTarget.name + ' بالأمر النصي.');
-      return message.reply('تم سحب ' + target.user.tag + ' إلى ' + voiceTarget.name + '.');
-    }
-  } catch (err) {
-    console.error('Text command error:', err);
+    await target.timeout(null, `فك تايم بواسطة ${message.author.tag}`);
+    return message.reply(`✅ تم فك التايم عن <@${target.id}> فقط.`);
   }
+
+  // 2) ق / قفل (قفل الروم الحالي)
+  if (cmd === 'ق' || cmd === 'قفل') {
+    const canManageChannels =
+      message.member.permissions.has(PermissionFlagsBits.ManageChannels) ||
+      message.member.permissions.has(PermissionFlagsBits.Administrator);
+    if (!canManageChannels) return message.reply('❌ لا تملك صلاحية إدارة الرومات.');
+
+    if (!message.channel || message.channel.type !== ChannelType.GuildText) {
+      return message.reply('❌ هذا الأمر يعمل داخل الرومات الكتابية فقط.');
+    }
+
+    await message.channel.permissionOverwrites.edit(message.guild.roles.everyone, {
+      SendMessages: false,
+    });
+    return message.reply('🔒 تم قفل الروم بنجاح.');
+  }
+
+  // 3) ف / فتح (فتح الروم الحالي)
+  if (cmd === 'ف' || cmd === 'فتح') {
+    const canManageChannels =
+      message.member.permissions.has(PermissionFlagsBits.ManageChannels) ||
+      message.member.permissions.has(PermissionFlagsBits.Administrator);
+    if (!canManageChannels) return message.reply('❌ لا تملك صلاحية إدارة الرومات.');
+
+    if (!message.channel || message.channel.type !== ChannelType.GuildText) {
+      return message.reply('❌ هذا الأمر يعمل داخل الرومات الكتابية فقط.');
+    }
+
+    await message.channel.permissionOverwrites.edit(message.guild.roles.everyone, {
+      SendMessages: null,
+    });
+    return message.reply('🔓 تم فتح الروم بنجاح.');
+  }
+
+  // 4) تايم
+  if (cmd === 'تايم') {
+    const canMod =
+      message.member.permissions.has(PermissionFlagsBits.ModerateMembers) ||
+      message.member.permissions.has(PermissionFlagsBits.Administrator);
+    if (!canMod) return message.reply('❌ لا تملك صلاحية إعطاء التايم.');
+
+    const target = await resolveMember(message, restText);
+    if (!target) return message.reply('❌ مثال: `تايم @عضو 10د` أو `تايم @عضو 1س`');
+
+    const withoutUser = restText
+      .replace(/<@!?\d+>/g, '')
+      .replace(/\b\d{17,20}\b/g, '')
+      .trim();
+
+    const twoTokens = withoutUser.split(/\s+/).slice(0, 2).join(' ');
+    const oneToken = withoutUser.split(/\s+/)[0];
+    const durationMs = parseDurationMs(twoTokens) || parseDurationMs(oneToken);
+
+    if (!durationMs) {
+      return message.reply('❌ حدد مدة صحيحة مثل: `10د` أو `1س` أو `10m` أو `1h` (حد أقصى 28 يوم).');
+    }
+    if (!target.moderatable) {
+      return message.reply('❌ لا أستطيع إعطاء تايم لهذا العضو بسبب ترتيب الرتب.');
+    }
+
+    await target.timeout(durationMs, `تايم بواسطة ${message.author.tag}`);
+    return message.reply(
+      `⏱️ تم إعطاء <@${target.id}> تايم لمدة **${formatDurationAr(durationMs)}**.`
+    );
+  }
+
+  // 5) مسح / حذف
+  if (cmd === 'مسح' || cmd === 'حذف') {
+    const canManageMsg =
+      message.member.permissions.has(PermissionFlagsBits.ManageMessages) ||
+      message.member.permissions.has(PermissionFlagsBits.Administrator);
+    if (!canManageMsg) return message.reply('❌ لا تملك صلاحية حذف الرسائل.');
+
+    if (!message.channel || !message.channel.isTextBased() || message.channel.type === ChannelType.DM) {
+      return message.reply('❌ لا يمكن المسح هنا.');
+    }
+
+    const numArg = parseInt(parts[1], 10);
+    const count = Number.isFinite(numArg) ? Math.min(Math.max(numArg, 1), 100) : 10;
+
+    const deleted = await message.channel.bulkDelete(count, true).catch(() => null);
+    if (!deleted) return message.reply('❌ تعذر حذف الرسائل (قد تكون أقدم من 14 يوماً).');
+
+    const confirm = await message.channel.send(`🧹 تم حذف **${deleted.size}** رسالة.`);
+    setTimeout(() => confirm.delete().catch(() => {}), 4000);
+  }
+
+  // 6) سحب
+  if (cmd === 'سحب') {
+    const canMove =
+      message.member.permissions.has(PermissionFlagsBits.MoveMembers) ||
+      message.member.permissions.has(PermissionFlagsBits.Administrator);
+    if (!canMove) return message.reply('❌ لا تملك صلاحية سحب الأعضاء.');
+
+    const staffVoice = message.member.voice?.channel;
+    if (!staffVoice) {
+      return message.reply('❌ يجب أن تكون متواجداً في روم صوتي أولاً.');
+    }
+
+    const target = await resolveMember(message, restText);
+    if (!target) return message.reply('❌ منشن العضو أو اكتب الآيدي الخاص به لسحبه.');
+    if (!target.voice?.channel) {
+      return message.reply('❌ العضو غير متواجد في أي روم صوتي.');
+    }
+
+    await target.voice.setChannel(staffVoice, `سحب بواسطة ${message.author.tag}`);
+    return message.reply(`🎧 تم سحب <@${target.id}> إلى **${staffVoice.name}**.`);
+  }
+
+  // 7) كيك
+  if (cmd === 'كيك') {
+    const canKick =
+      message.member.permissions.has(PermissionFlagsBits.KickMembers) ||
+      message.member.permissions.has(PermissionFlagsBits.Administrator);
+    if (!canKick) return message.reply('❌ لا تملك صلاحية طرد الأعضاء.');
+
+    const target = await resolveMember(message, restText);
+    if (!target) return message.reply('❌ منشن العضو أو اكتب الآيدي الخاص به.');
+    if (!target.kickable) {
+      return message.reply('❌ لا أستطيع طرد هذا العضو بسبب ترتيب الرتب.');
+    }
+
+    const reason =
+      restText
+        .replace(/<@!?\d+>/g, '')
+        .replace(/\b\d{17,20}\b/g, '')
+        .trim() || `طرد بواسطة ${message.author.tag}`;
+
+    await target.kick(reason);
+    return message.reply(`👢 تم طرد <@${target.id}> من السيرفر.`);
+  }
+});
+
+client.once('ready', () => {
+  console.log(`Logged in as ${client.user.tag}`);
 });
 
 registerDashboard(client, state);
 
-client.login(TOKEN).catch((err) => {
-  console.error('Bot login failed:', err);
+const token = process.env.DISCORD_TOKEN || process.env.TOKEN;
+if (!token) {
+  console.error('Missing DISCORD_TOKEN / TOKEN in environment variables.');
   process.exit(1);
-});
+}
 
+client.login(token);
