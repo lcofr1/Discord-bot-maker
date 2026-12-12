@@ -34,12 +34,12 @@ const client = new Client({
   ],
 });
 
-const botSettings = {
+const settings = {
   ticketChannelId: '',
   ticketSupportRoleId: '',
   ticketPanelTitle: '🎫 نظام التذاكر',
-  ticketPanelDesc: 'اضغط على الزر بالأسفل لفتح تذكرة خاصة والتواصل مع الإدارة.',
-  ticketWelcomeMsg: 'أهلاً بك {user}، اكتب مشكلتك هنا وسيتم الرد عليك.',
+  ticketPanelDesc: 'اضغط على الزر بالأسفل لفتح تذكرة خاصة.',
+  ticketWelcomeMsg: 'أهلاً بك {user}، اكتب مشكلتك هنا.',
   feedbackEnabled: true,
   feedbackChannelId: '',
   sayRequireAdminApproval: true,
@@ -48,562 +48,387 @@ const botSettings = {
   broadcastIncludeDms: false,
 };
 
-const pendingSayRequests = new Map();
-
-function escapeHtml(str) {
-  return String(str || '')
+const pendingSay = new Map();
+const esc = (s) =>
+  String(s || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
-}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function getGuildTextChannels() {
-  const list = [];
-  for (const guild of client.guilds.cache.values()) {
-    for (const ch of guild.channels.cache.values()) {
-      if (ch.type === ChannelType.GuildText) {
-        list.push({
-          id: ch.id,
-          name: ch.name,
-          guildName: guild.name,
-        });
-      }
+function getChannels() {
+  const out = [];
+  for (const g of client.guilds.cache.values()) {
+    for (const c of g.channels.cache.values()) {
+      if (c.type === ChannelType.GuildText) out.push({ id: c.id, name: c.name, guild: g.name });
     }
   }
-  return list;
+  return out;
 }
 
-function getGuildRoles() {
-  const list = [];
-  for (const guild of client.guilds.cache.values()) {
-    for (const role of guild.roles.cache.values()) {
-      if (!role.managed && role.id !== guild.id) {
-        list.push({
-          id: role.id,
-          name: role.name,
-          guildName: guild.name,
-        });
-      }
+function getRoles() {
+  const out = [];
+  for (const g of client.guilds.cache.values()) {
+    for (const r of g.roles.cache.values()) {
+      if (!r.managed && r.id !== g.id) out.push({ id: r.id, name: r.name, guild: g.name });
     }
   }
-  return list;
+  return out;
 }
 
-async function runBroadcast(guild, messageText, targetChannel) {
+async function sendBroadcast(guild, text, targetCh) {
   let channelSent = false;
-  let dmSentCount = 0;
-  let dmFailedCount = 0;
+  let dmSent = 0;
+  let dmFailed = 0;
+  const emb = new EmbedBuilder().setTitle('📢 برودكاست').setDescription(text).setColor(0x5865f2).setTimestamp();
 
-  const broadcastEmbed = new EmbedBuilder()
-    .setTitle('📢 برودكاست')
-    .setDescription(messageText)
-    .setColor(0x5865f2)
-    .setTimestamp();
-
-  if (targetChannel && targetChannel.isTextBased()) {
-    await targetChannel.send({
-      content: '@everyone',
-      embeds: [broadcastEmbed],
-      allowedMentions: { parse: ['everyone'] },
-    });
+  if (targetCh && targetCh.isTextBased()) {
+    await targetCh.send({ content: '@everyone', embeds: [emb], allowedMentions: { parse: ['everyone'] } });
     channelSent = true;
   }
 
-  if (botSettings.broadcastIncludeDms && guild) {
+  if (settings.broadcastIncludeDms && guild) {
     const members = await guild.members.fetch().catch(() => null);
     if (members) {
-      for (const member of members.values()) {
-        if (member.user.bot) continue;
+      for (const m of members.values()) {
+        if (m.user.bot) continue;
         try {
-          await member.send({ embeds: [broadcastEmbed] });
-          dmSentCount += 1;
+          await m.send({ embeds: [emb] });
+          dmSent += 1;
         } catch {
-          dmFailedCount += 1;
+          dmFailed += 1;
         }
         await sleep(350);
       }
     }
   }
-
-  return { channelSent, dmSentCount, dmFailedCount };
+  return { channelSent, dmSent, dmFailed };
 }
 
 const commands = [
   new SlashCommandBuilder()
     .setName('ban')
-    .setDescription('حظر عضو من السيرفر')
-    .addUserOption((o) =>
-      o.setName('user').setDescription('العضو المطلوب حظره').setRequired(true)
-    )
-    .addStringOption((o) =>
-      o.setName('reason').setDescription('سبب الحظر').setRequired(false)
-    )
+    .setDescription('حظر عضو')
+    .addUserOption((o) => o.setName('user').setDescription('العضو').setRequired(true))
+    .addStringOption((o) => o.setName('reason').setDescription('السبب'))
     .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
     .toJSON(),
-
   new SlashCommandBuilder()
     .setName('kick')
-    .setDescription('طرد عضو من السيرفر')
-    .addUserOption((o) =>
-      o.setName('user').setDescription('العضو المطلوب طرده').setRequired(true)
-    )
-    .addStringOption((o) =>
-      o.setName('reason').setDescription('سبب الطرد').setRequired(false)
-    )
+    .setDescription('طرد عضو')
+    .addUserOption((o) => o.setName('user').setDescription('العضو').setRequired(true))
+    .addStringOption((o) => o.setName('reason').setDescription('السبب'))
     .setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)
     .toJSON(),
-
   new SlashCommandBuilder()
     .setName('timeout')
-    .setDescription('إعطاء تايم أوت (إسكات مؤقت) لعضو')
-    .addUserOption((o) =>
-      o.setName('user').setDescription('العضو').setRequired(true)
-    )
-    .addIntegerOption((o) =>
-      o
-        .setName('minutes')
-        .setDescription('المدة بالدقائق (1 إلى 40320)')
-        .setMinValue(1)
-        .setMaxValue(40320)
-        .setRequired(true)
-    )
-    .addStringOption((o) =>
-      o.setName('reason').setDescription('السبب').setRequired(false)
-    )
+    .setDescription('إسكات مؤقت لعضو')
+    .addUserOption((o) => o.setName('user').setDescription('العضو').setRequired(true))
+    .addIntegerOption((o) => o.setName('minutes').setDescription('المدة بالدقائق').setMinValue(1).setMaxValue(40320).setRequired(true))
+    .addStringOption((o) => o.setName('reason').setDescription('السبب'))
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
     .toJSON(),
-
   new SlashCommandBuilder()
     .setName('clear')
-    .setDescription('حذف عدد من الرسائل في الروم الحالي')
-    .addIntegerOption((o) =>
-      o
-        .setName('amount')
-        .setDescription('عدد الرسائل (1 إلى 100)')
-        .setMinValue(1)
-        .setMaxValue(100)
-        .setRequired(true)
-    )
+    .setDescription('حذف رسائل')
+    .addIntegerOption((o) => o.setName('amount').setDescription('العدد (1-100)').setMinValue(1).setMaxValue(100).setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .toJSON(),
-
   new SlashCommandBuilder()
     .setName('ticket')
-    .setDescription('إرسال بانل نظام التذاكر')
-    .addChannelOption((o) =>
-      o
-        .setName('channel')
-        .setDescription('الروم الذي سيُرسل فيه البانل (اختياري)')
-        .addChannelTypes(ChannelType.GuildText)
-        .setRequired(false)
-    )
+    .setDescription('إرسال بانل التذاكر')
+    .addChannelOption((o) => o.setName('channel').setDescription('الروم').addChannelTypes(ChannelType.GuildText))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
     .toJSON(),
-
   new SlashCommandBuilder()
     .setName('feedback')
-    .setDescription('إرسال رأيك أو تقييمك (فيدباك)')
-    .addIntegerOption((o) =>
-      o
-        .setName('rating')
-        .setDescription('التقييم من 1 إلى 5 نجوم')
-        .setMinValue(1)
-        .setMaxValue(5)
-        .setRequired(true)
-    )
-    .addStringOption((o) =>
-      o.setName('message').setDescription('نص الفيدباك').setRequired(true)
-    )
-    .addChannelOption((o) =>
-      o
-        .setName('channel')
-        .setDescription('روم الفيدباك (اختياري)')
-        .addChannelTypes(ChannelType.GuildText)
-        .setRequired(false)
-    )
+    .setDescription('إرسال فيدباك')
+    .addIntegerOption((o) => o.setName('rating').setDescription('التقييم (1-5)').setMinValue(1).setMaxValue(5).setRequired(true))
+    .addStringOption((o) => o.setName('message').setDescription('الرسالة').setRequired(true))
+    .addChannelOption((o) => o.setName('channel').setDescription('الروم').addChannelTypes(ChannelType.GuildText))
     .toJSON(),
-
   new SlashCommandBuilder()
     .setName('say')
-    .setDescription('طلب إرسال رسالة عبر البوت (تحتاج موافقة Administrator)')
-    .addStringOption((o) =>
-      o.setName('message').setDescription('الرسالة المراد إرسالها').setRequired(true)
-    )
-    .addChannelOption((o) =>
-      o
-        .setName('channel')
-        .setDescription('الروم المستهدف (اختياري)')
-        .addChannelTypes(ChannelType.GuildText)
-        .setRequired(false)
-    )
+    .setDescription('إرسال رسالة عبر البوت (تحتاج موافقة Administrator)')
+    .addStringOption((o) => o.setName('message').setDescription('الرسالة').setRequired(true))
+    .addChannelOption((o) => o.setName('channel').setDescription('الروم').addChannelTypes(ChannelType.GuildText))
     .toJSON(),
-
   new SlashCommandBuilder()
     .setName('broadcast')
-    .setDescription('إرسال برودكاست للكل (لـ Administrator فقط)')
-    .addStringOption((o) =>
-      o.setName('message').setDescription('نص البرودكاست').setRequired(true)
-    )
-    .addChannelOption((o) =>
-      o
-        .setName('channel')
-        .setDescription('روم البرودكاست (اختياري)')
-        .addChannelTypes(ChannelType.GuildText)
-        .setRequired(false)
-    )
+    .setDescription('برودكاست للكل (Administrator فقط)')
+    .addStringOption((o) => o.setName('message').setDescription('النص').setRequired(true))
+    .addChannelOption((o) => o.setName('channel').setDescription('الروم').addChannelTypes(ChannelType.GuildText))
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .toJSON(),
 ];
 
 client.once(Events.ClientReady, async (c) => {
-  console.log(`✅ Bot ready as ${c.user.tag}`);
+  console.log(`✅ Online as ${c.user.tag}`);
   try {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
     await rest.put(Routes.applicationCommands(c.user.id), { body: commands });
-    console.log('✅ Slash commands registered.');
-  } catch (err) {
-    console.error('❌ Failed to register slash commands:', err);
+    console.log('✅ Commands registered');
+  } catch (e) {
+    console.error('❌ Register error:', e);
   }
 });
 
-client.on(Events.InteractionCreate, async (interaction) => {
+client.on(Events.InteractionCreate, async (i) => {
   try {
-    if (!interaction.guild) return;
+    if (!i.guild) return;
 
-    if (interaction.isChatInputCommand()) {
-      const { commandName } = interaction;
-
-      if (commandName === 'ban') {
-        const targetMember = interaction.options.getMember('user');
-        const reason = interaction.options.getString('reason') || 'لم يُذكر سبب';
-
-        if (!targetMember) {
-          return interaction.reply({ content: '❌ لم يتم العثور على العضو.', ephemeral: true });
-        }
-        if (!targetMember.bannable) {
-          return interaction.reply({ content: '❌ لا أملك صلاحية حظر هذا العضو.', ephemeral: true });
-        }
-
-        await targetMember.ban({ reason });
-        return interaction.reply({
-          content: `✅ تم حظر **${targetMember.user.tag}** | السبب: ${reason}`,
-        });
+    if (i.isChatInputCommand()) {
+      if (i.commandName === 'ban') {
+        const m = i.options.getMember('user');
+        const reason = i.options.getString('reason') || 'بدون سبب';
+        if (!m || !m.bannable) return i.reply({ content: '❌ لا يمكن حظر هذا العضو.', ephemeral: true });
+        await m.ban({ reason });
+        return i.reply({ content: `✅ تم حظر **${m.user.tag}** (${reason})` });
       }
 
-      if (commandName === 'kick') {
-        const targetMember = interaction.options.getMember('user');
-        const reason = interaction.options.getString('reason') || 'لم يُذكر سبب';
-
-        if (!targetMember) {
-          return interaction.reply({ content: '❌ لم يتم العثور على العضو.', ephemeral: true });
-        }
-        if (!targetMember.kickable) {
-          return interaction.reply({ content: '❌ لا أملك صلاحية طرد هذا العضو.', ephemeral: true });
-        }
-
-        await targetMember.kick(reason);
-        return interaction.reply({
-          content: `✅ تم طرد **${targetMember.user.tag}** | السبب: ${reason}`,
-        });
+      if (i.commandName === 'kick') {
+        const m = i.options.getMember('user');
+        const reason = i.options.getString('reason') || 'بدون سبب';
+        if (!m || !m.kickable) return i.reply({ content: '❌ لا يمكن طرد هذا العضو.', ephemeral: true });
+        await m.kick(reason);
+        return i.reply({ content: `✅ تم طرد **${m.user.tag}** (${reason})` });
       }
 
-      if (commandName === 'timeout') {
-        const targetMember = interaction.options.getMember('user');
-        const minutes = interaction.options.getInteger('minutes', true);
-        const reason = interaction.options.getString('reason') || 'لم يُذكر سبب';
-
-        if (!targetMember) {
-          return interaction.reply({ content: '❌ لم يتم العثور على العضو.', ephemeral: true });
-        }
-        if (!targetMember.moderatable) {
-          return interaction.reply({
-            content: '❌ لا أملك صلاحية إعطاء تايم أوت لهذا العضو.',
-            ephemeral: true,
-          });
-        }
-
-        await targetMember.timeout(minutes * 60 * 1000, reason);
-        return interaction.reply({
-          content: `✅ تم إعطاء تايم أوت لـ **${targetMember.user.tag}** لمدة **${minutes}** دقيقة | السبب: ${reason}`,
-        });
+      if (i.commandName === 'timeout') {
+        const m = i.options.getMember('user');
+        const mins = i.options.getInteger('minutes', true);
+        const reason = i.options.getString('reason') || 'بدون سبب';
+        if (!m || !m.moderatable) return i.reply({ content: '❌ لا يمكن إعطاء تايم أوت لهذا العضو.', ephemeral: true });
+        await m.timeout(mins * 60 * 1000, reason);
+        return i.reply({ content: `✅ تايم أوت لـ **${m.user.tag}** لمدة ${mins} دقيقة (${reason})` });
       }
 
-      if (commandName === 'clear') {
-        const amount = interaction.options.getInteger('amount', true);
-        if (!interaction.channel || !interaction.channel.isTextBased() || !interaction.channel.bulkDelete) {
-          return interaction.reply({ content: '❌ لا يمكن حذف الرسائل هنا.', ephemeral: true });
-        }
-
-        const deleted = await interaction.channel.bulkDelete(amount, true);
-        return interaction.reply({
-          content: `🧹 تم حذف **${deleted.size}** رسالة.`,
-          ephemeral: true,
-        });
+      if (i.commandName === 'clear') {
+        const amt = i.options.getInteger('amount', true);
+        if (!i.channel || !i.channel.bulkDelete) return i.reply({ content: '❌ غير متاح هنا.', ephemeral: true });
+        const del = await i.channel.bulkDelete(amt, true);
+        return i.reply({ content: `🧹 تم حذف ${del.size} رسالة.`, ephemeral: true });
       }
 
-      if (commandName === 'ticket') {
-        const optionCh = interaction.options.getChannel('channel');
-        const configuredCh = botSettings.ticketChannelId
-          ? await interaction.guild.channels.fetch(botSettings.ticketChannelId).catch(() => null)
-          : null;
-        const targetChannel = optionCh || configuredCh || interaction.channel;
+      if (i.commandName === 'ticket') {
+        const ch =
+          i.options.getChannel('channel') ||
+          (settings.ticketChannelId ? await i.guild.channels.fetch(settings.ticketChannelId).catch(() => null) : null) ||
+          i.channel;
+        if (!ch || !ch.isTextBased()) return i.reply({ content: '❌ روم غير صالح.', ephemeral: true });
 
-        if (!targetChannel || !targetChannel.isTextBased()) {
-          return interaction.reply({ content: '❌ روم غير صالح.', ephemeral: true });
-        }
-
-        const panelEmbed = new EmbedBuilder()
-          .setTitle(botSettings.ticketPanelTitle || '🎫 نظام التذاكر')
-          .setDescription(
-            botSettings.ticketPanelDesc || 'اضغط على الزر بالأسفل لفتح تذكرة خاصة والتواصل مع الإدارة.'
-          )
+        const emb = new EmbedBuilder()
+          .setTitle(settings.ticketPanelTitle)
+          .setDescription(settings.ticketPanelDesc)
           .setColor(0x5865f2);
-
-        const panelRow = new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('open_ticket')
-            .setLabel('فتح تذكرة')
-            .setStyle(ButtonStyle.Primary)
+        const row = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('open_ticket').setLabel('فتح تذكرة').setStyle(ButtonStyle.Primary)
         );
-
-        await targetChannel.send({ embeds: [panelEmbed], components: [panelRow] });
-        return interaction.reply({
-          content: `✅ تم إرسال بانل التذاكر في ${targetChannel.toString()}.`,
-          ephemeral: true,
-        });
+        await ch.send({ embeds: [emb], components: [row] });
+        return i.reply({ content: `✅ تم إرسال البانل في ${ch.toString()}`, ephemeral: true });
       }
 
-      if (commandName === 'feedback') {
-        if (!botSettings.feedbackEnabled) {
-          return interaction.reply({
-            content: '⚠️ نظام الفيدباك معطّل حالياً من لوحة التحكم.',
-            ephemeral: true,
-          });
-        }
-
-        const rating = interaction.options.getInteger('rating', true);
-        const message = interaction.options.getString('message', true);
-        const explicitChannel = interaction.options.getChannel('channel');
-        const configuredChannel = botSettings.feedbackChannelId
-          ? await interaction.guild.channels.fetch(botSettings.feedbackChannelId).catch(() => null)
-          : null;
-        const fallbackChannel = interaction.guild.channels.cache.find(
-          (ch) => ch.type === ChannelType.GuildText && ch.name.toLowerCase().includes('feedback')
-        );
-        const targetChannel = explicitChannel || configuredChannel || fallbackChannel || interaction.channel;
-
-        if (!targetChannel || !targetChannel.isTextBased()) {
-          return interaction.reply({ content: '❌ تعذر تحديد روم الفيدباك.', ephemeral: true });
-        }
+      if (i.commandName === 'feedback') {
+        if (!settings.feedbackEnabled) return i.reply({ content: '⚠️ الفيدباك معطّل.', ephemeral: true });
+        const rating = i.options.getInteger('rating', true);
+        const msg = i.options.getString('message', true);
+        const fallback = i.guild.channels.cache.find((c) => c.type === ChannelType.GuildText && c.name.includes('feedback'));
+        const ch =
+          i.options.getChannel('channel') ||
+          (settings.feedbackChannelId ? await i.guild.channels.fetch(settings.feedbackChannelId).catch(() => null) : null) ||
+          fallback ||
+          i.channel;
+        if (!ch || !ch.isTextBased()) return i.reply({ content: '❌ روم غير صالح.', ephemeral: true });
 
         const stars = '⭐'.repeat(rating) + '☆'.repeat(5 - rating);
-        const fbEmbed = new EmbedBuilder()
+        const emb = new EmbedBuilder()
           .setTitle('💬 فيدباك جديد')
           .addFields(
-            { name: 'العضو', value: `${interaction.user.tag} (${interaction.user.toString()})`, inline: true },
+            { name: 'العضو', value: `${i.user.tag} (${i.user.toString()})`, inline: true },
             { name: 'التقييم', value: `${stars} (${rating}/5)`, inline: true },
-            { name: 'الرسالة', value: message, inline: false }
+            { name: 'الرسالة', value: msg }
           )
           .setColor(0xf59e0b)
           .setTimestamp();
-
-        await targetChannel.send({ embeds: [fbEmbed] });
-        return interaction.reply({
-          content: `✅ تم إرسال الفيدباك بنجاح إلى ${targetChannel.toString()}.`,
-          ephemeral: true,
-        });
+        await ch.send({ embeds: [emb] });
+        return i.reply({ content: `✅ تم إرسال الفيدباك إلى ${ch.toString()}`, ephemeral: true });
       }
 
-      if (commandName === 'say') {
-        const text = interaction.options.getString('message', true);
-        const optionCh = interaction.options.getChannel('channel');
-        const configuredCh = botSettings.sayDefaultChannelId
-          ? await interaction.guild.channels.fetch(botSettings.sayDefaultChannelId).catch(() => null)
-          : null;
-        const targetChannel = optionCh || configuredCh || interaction.channel;
+      if (i.commandName === 'say') {
+        const text = i.options.getString('message', true);
+        const ch =
+          i.options.getChannel('channel') ||
+          (settings.sayDefaultChannelId ? await i.guild.channels.fetch(settings.sayDefaultChannelId).catch(() => null) : null) ||
+          i.channel;
+        if (!ch || !ch.isTextBased()) return i.reply({ content: '❌ روم غير صالح.', ephemeral: true });
 
-        if (!targetChannel || !targetChannel.isTextBased()) {
-          return interaction.reply({ content: '❌ روم غير صالح.', ephemeral: true });
+        if (!settings.sayRequireAdminApproval) {
+          await ch.send(text);
+          return i.reply({ content: `✅ تم الإرسال إلى ${ch.toString()}`, ephemeral: true });
         }
 
-        if (!botSettings.sayRequireAdminApproval) {
-          await targetChannel.send(text);
-          return interaction.reply({
-            content: `✅ تم إرسال الرسالة إلى ${targetChannel.toString()}.`,
-            ephemeral: true,
-          });
-        }
-
-        const requestId = `${interaction.id}`;
-        pendingSayRequests.set(requestId, {
-          authorId: interaction.user.id,
-          authorTag: interaction.user.tag,
-          channelId: targetChannel.id,
-          message: text,
-        });
-
-        const reviewEmbed = new EmbedBuilder()
-          .setTitle('📨 طلب إرسال رسالة عبر البوت')
-          .setDescription('بانتظار موافقة أحد أعضاء **Administrator** لإرسال الرسالة.')
+        const id = i.id;
+        pendingSay.set(id, { channelId: ch.id, message: text });
+        const emb = new EmbedBuilder()
+          .setTitle('📨 طلب إرسال عبر البوت')
+          .setDescription('بانتظار موافقة عضو يملك **Administrator**.')
           .addFields(
-            { name: 'مقدم الطلب', value: `${interaction.user.tag} (<@${interaction.user.id}>)`, inline: true },
-            { name: 'الروم المستهدف', value: `<#${targetChannel.id}>`, inline: true },
-            { name: 'محتوى الرسالة', value: text, inline: false }
+            { name: 'المرسل', value: `${i.user.tag} (${i.user.toString()})`, inline: true },
+            { name: 'الروم', value: `<#${ch.id}>`, inline: true },
+            { name: 'الرسالة', value: text }
           )
-          .setColor(0x3b82f6)
-          .setTimestamp();
-
-        const approvalRow = new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId(`say_approve:${requestId}`)
-            .setLabel('موافقة وإرسال')
-            .setStyle(ButtonStyle.Success),
-          new ButtonBuilder()
-            .setCustomId(`say_reject:${requestId}`)
-            .setLabel('رفض')
-            .setStyle(ButtonStyle.Danger)
+          .setColor(0x3b82f6);
+        const row = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId(`say_ok:${id}`).setLabel('موافقة').setStyle(ButtonStyle.Success),
+          new ButtonBuilder().setCustomId(`say_no:${id}`).setLabel('رفض').setStyle(ButtonStyle.Danger)
         );
-
-        return interaction.reply({
-          embeds: [reviewEmbed],
-          components: [approvalRow],
-        });
+        return i.reply({ embeds: [emb], components: [row] });
       }
 
-      if (commandName === 'broadcast') {
-        const memberPerms = interaction.memberPermissions;
-        if (!memberPerms || !memberPerms.has(PermissionFlagsBits.Administrator)) {
-          return interaction.reply({
-            content: '❌ هذا الأمر متاح لأعضاء صلاحية **Administrator** فقط.',
-            ephemeral: true,
-          });
+      if (i.commandName === 'broadcast') {
+        if (!i.memberPermissions || !i.memberPermissions.has(PermissionFlagsBits.Administrator)) {
+          return i.reply({ content: '❌ لـ Administrator فقط.', ephemeral: true });
         }
-
-        await interaction.deferReply({ ephemeral: true });
-
-        const text = interaction.options.getString('message', true);
-        const optionCh = interaction.options.getChannel('channel');
-        const configuredCh = botSettings.broadcastDefaultChannelId
-          ? await interaction.guild.channels.fetch(botSettings.broadcastDefaultChannelId).catch(() => null)
-          : null;
-        const targetChannel = optionCh || configuredCh || interaction.channel;
-
-        const result = await runBroadcast(interaction.guild, text, targetChannel);
-
-        return interaction.editReply({
-          content: `✅ تم إرسال البرودكاست.${
-            result.channelSent && targetChannel ? ` الروم: ${targetChannel.toString()}.` : ''
-          }${
-            botSettings.broadcastIncludeDms
-              ? ` الخاص (DM): تم الإرسال لـ ${result.dmSentCount} (فشل: ${result.dmFailedCount}).`
-              : ''
+        await i.deferReply({ ephemeral: true });
+        const text = i.options.getString('message', true);
+        const ch =
+          i.options.getChannel('channel') ||
+          (settings.broadcastDefaultChannelId ? await i.guild.channels.fetch(settings.broadcastDefaultChannelId).catch(() => null) : null) ||
+          i.channel;
+        const res = await sendBroadcast(i.guild, text, ch);
+        return i.editReply({
+          content: `✅ تم البرودكاست${ch ? ` في ${ch.toString()}` : ''}${
+            settings.broadcastIncludeDms ? ` | خاص: ${res.dmSent} (فشل: ${res.dmFailed})` : ''
           }`,
         });
       }
     }
 
-    if (interaction.isButton()) {
-      if (interaction.customId === 'open_ticket') {
-        const existingChannel = interaction.guild.channels.cache.find(
-          (ch) => ch.name === `ticket-${interaction.user.id}`
-        );
-
-        if (existingChannel) {
-          return interaction.reply({
-            content: `❌ لديك تذكرة مفتوحة بالفعل: ${existingChannel.toString()}`,
-            ephemeral: true,
-          });
-        }
+    if (i.isButton()) {
+      if (i.customId === 'open_ticket') {
+        const old = i.guild.channels.cache.find((c) => c.name === `ticket-${i.user.id}`);
+        if (old) return i.reply({ content: `❌ لديك تذكرة مفتوحة: ${old.toString()}`, ephemeral: true });
 
         const overwrites = [
-          {
-            id: interaction.guild.roles.everyone.id,
-            deny: [PermissionFlagsBits.ViewChannel],
-          },
-          {
-            id: interaction.user.id,
-            allow: [
-              PermissionFlagsBits.ViewChannel,
-              PermissionFlagsBits.SendMessages,
-              PermissionFlagsBits.ReadMessageHistory,
-            ],
-          },
-          {
-            id: client.user.id,
-            allow: [
-              PermissionFlagsBits.ViewChannel,
-              PermissionFlagsBits.SendMessages,
-              PermissionFlagsBits.ManageChannels,
-            ],
-          },
+          { id: i.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+          { id: i.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] },
+          { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels] },
         ];
-
-        if (botSettings.ticketSupportRoleId) {
+        if (settings.ticketSupportRoleId) {
           overwrites.push({
-            id: botSettings.ticketSupportRoleId,
-            allow: [
-              PermissionFlagsBits.ViewChannel,
-              PermissionFlagsBits.SendMessages,
-              PermissionFlagsBits.ReadMessageHistory,
-            ],
+            id: settings.ticketSupportRoleId,
+            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
           });
         }
 
-        const ticketChannel = await interaction.guild.channels.create({
-          name: `ticket-${interaction.user.id}`,
+        const tch = await i.guild.channels.create({
+          name: `ticket-${i.user.id}`,
           type: ChannelType.GuildText,
           permissionOverwrites: overwrites,
         });
 
-        const welcomeText = (
-          botSettings.ticketWelcomeMsg || 'أهلاً بك {user}، اكتب مشكلتك هنا وسيتم الرد عليك.'
-        ).replaceAll('{user}', interaction.user.toString());
-
-        const staffMention = botSettings.ticketSupportRoleId
-          ? `<@&${botSettings.ticketSupportRoleId}>`
-          : '';
-
-        const welcomeTicketEmbed = new EmbedBuilder()
-          .setTitle('🎫 تذكرة جديدة')
-          .setDescription(welcomeText)
-          .setColor(0x22c55e);
-
-        const closeRow = new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('close_ticket')
-            .setLabel('إغلاق التذكرة')
-            .setStyle(ButtonStyle.Danger)
+        const msg = settings.ticketWelcomeMsg.replaceAll('{user}', i.user.toString());
+        const mention = [i.user.toString(), settings.ticketSupportRoleId ? `<@&${settings.ticketSupportRoleId}>` : ''].filter(Boolean).join(' ');
+        const emb = new EmbedBuilder().setTitle('🎫 تذكرة جديدة').setDescription(msg).setColor(0x22c55e);
+        const row = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('close_ticket').setLabel('إغلاق التذكرة').setStyle(ButtonStyle.Danger)
         );
-
-        const mentionContent = [interaction.user.toString(), staffMention].filter(Boolean).join(' ');
-
-        await ticketChannel.send({
-          content: mentionContent,
-          embeds: [welcomeTicketEmbed],
-          components: [closeRow],
-          allowedMentions: {
-            users: [interaction.user.id],
-            roles: botSettings.ticketSupportRoleId ? [botSettings.ticketSupportRoleId] : [],
-          },
+        await tch.send({
+          content: mention,
+          embeds: [emb],
+          components: [row],
+          allowedMentions: { users: [i.user.id], roles: settings.ticketSupportRoleId ? [settings.ticketSupportRoleId] : [] },
         });
-
-        return interaction.reply({
-          content: `✅ تم إنشاء تذكرتك: ${ticketChannel.toString()}`,
-          ephemeral: true,
-        });
+        return i.reply({ content: `✅ تم فتح التذكرة: ${tch.toString()}`, ephemeral: true });
       }
 
-      if (interaction.customId === 'close_ticket') {
-        await interaction.reply({ content: '🔒 سيتم إغلاق التذكرة خلال ثوانٍ...', ephemeral: true });
-        setTimeout(() => {
-          interaction.channel.delete('Ticket closed').catch(() => {});
-        }, 1500);
+      if (i.customId === 'close_ticket') {
+        await i.reply({ content: '🔒 جاري إغلاق التذكرة...', ephemeral: true });
+        setTimeout(() => i.channel.delete().catch(() => {}), 1500);
         return;
       }
 
-      if (interaction.custom
+      if (i.customId.startsWith('say_ok:') || i.customId.startsWith('say_no:')) {
+        if (!i.memberPermissions || !i.memberPermissions.has(PermissionFlagsBits.Administrator)) {
+          return i.reply({ content: '❌ صلاحية Administrator مطلوبة.', ephemeral: true });
+        }
+        const [kind, id] = i.customId.split(':');
+        const req = pendingSay.get(id);
+        if (!req) return i.update({ content: '⚠️ الطلب منتهي.', components: [] });
+        pendingSay.delete(id);
+
+        if (kind === 'say_ok') {
+          const dest = await i.guild.channels.fetch(req.channelId).catch(() => null);
+          if (!dest || !dest.isTextBased()) return i.update({ content: '❌ الروم غير موجود.', components: [] });
+          await dest.send(req.message);
+          const emb = EmbedBuilder.from(i.message.embeds[0] || new EmbedBuilder())
+            .setColor(0x22c55e)
+            .addFields({ name: 'الحالة', value: `✅ تمت الموافقة بواسطة ${i.user.tag}` });
+          return i.update({ embeds: [emb], components: [] });
+        } else {
+          const emb = EmbedBuilder.from(i.message.embeds[0] || new EmbedBuilder())
+            .setColor(0xef4444)
+            .addFields({ name: 'الحالة', value: `❌ مرفوض بواسطة ${i.user.tag}` });
+          return i.update({ embeds: [emb], components: [] });
+        }
+      }
+    }
+  } catch (e) {
+    console.error('❌ Interaction error:', e);
+    const errMsg = { content: '❌ حدث خطأ أثناء التنفيذ.', ephemeral: true };
+    if (i.replied || i.deferred) return i.followUp(errMsg).catch(() => {});
+    return i.reply(errMsg).catch(() => {});
+  }
+});
+
+app.post('/api/settings', (req, res) => {
+  const b = req.body || {};
+  if (typeof b.ticketChannelId === 'string') settings.ticketChannelId = b.ticketChannelId;
+  if (typeof b.ticketSupportRoleId === 'string') settings.ticketSupportRoleId = b.ticketSupportRoleId;
+  if (typeof b.ticketPanelTitle === 'string' && b.ticketPanelTitle.trim()) settings.ticketPanelTitle = b.ticketPanelTitle.trim();
+  if (typeof b.ticketPanelDesc === 'string' && b.ticketPanelDesc.trim()) settings.ticketPanelDesc = b.ticketPanelDesc.trim();
+  if (typeof b.ticketWelcomeMsg === 'string' && b.ticketWelcomeMsg.trim()) settings.ticketWelcomeMsg = b.ticketWelcomeMsg.trim();
+  if (typeof b.feedbackEnabled === 'boolean') settings.feedbackEnabled = b.feedbackEnabled;
+  if (typeof b.feedbackChannelId === 'string') settings.feedbackChannelId = b.feedbackChannelId;
+  if (typeof b.sayRequireAdminApproval === 'boolean') settings.sayRequireAdminApproval = b.sayRequireAdminApproval;
+  if (typeof b.sayDefaultChannelId === 'string') settings.sayDefaultChannelId = b.sayDefaultChannelId;
+  if (typeof b.broadcastDefaultChannelId === 'string') settings.broadcastDefaultChannelId = b.broadcastDefaultChannelId;
+  if (typeof b.broadcastIncludeDms === 'boolean') settings.broadcastIncludeDms = b.broadcastIncludeDms;
+  res.json({ ok: true });
+});
+
+app.post('/api/broadcast', async (req, res) => {
+  try {
+    const text = String((req.body && req.body.message) || '').trim();
+    const chId = String((req.body && req.body.channelId) || settings.broadcastDefaultChannelId || '').trim();
+    if (!text) return res.status(400).json({ ok: false, error: 'اكتب نص البرودكاست' });
+    const guild = client.guilds.cache.first() || null;
+    const ch = chId ? await client.channels.fetch(chId).catch(() => null) : guild ? guild.channels.cache.find((c) => c.type === ChannelType.GuildText) || null : null;
+    if (!ch && !settings.broadcastIncludeDms) return res.status(400).json({ ok: false, error: 'اختر روم أو فعّل الخاص' });
+    const result = await sendBroadcast(guild, text, ch);
+    res.json({ ok: true, result });
+  } catch (e) {
+    console.error('❌ Broadcast error:', e);
+    res.status(500).json({ ok: false, error: 'فشل الإرسال' });
+  }
+});
+
+app.get('/', (req, res) => {
+  const status = client.user ? `متصل (${esc(client.user.tag)})` : 'جاري التشغيل...';
+  const channels = getChannels();
+  const roles = getRoles();
+  const chOpts = (sel) => `<option value="">تلقائي</option>` + channels.map((c) => `<option value="${esc(c.id)}" ${c.id === sel ? 'selected' : ''}>#${esc(c.name)}</option>`).join('');
+  const roleOpts = (sel) => `<option value="">بدون منشن</option>` + roles.map((r) => `<option value="${esc(r.id)}" ${r.id === sel ? 'selected' : ''}>@${esc(r.name)}</option>`).join('');
+
+  res.type('html').send(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>لوحة التحكم</title>
+  <style>
+    body{margin:0;font-family:system-ui,sans-serif;background:#0e1015;color:#f3f4f6}
+    .wrap{display:flex;min-height:100vh}.side{width:220px;background:#161922;border-left:1px solid #282e3f;padding:16px}
+    .nav{width:100%;text-align:right;background:0;border:0;color:#9ca3af;padding:10px;border-radius:8px;cursor:pointer;margin-bottom:6px;font-weight:700}
+    .nav.on,.nav:hover{background:#1d212d;color:#fff}.main{flex:1;padding:18px;max-width:860px}
+    .card{display:none;background:#161922;border:1px solid #282e3f;border-radius:12px;padding:16px}.card.on{display:block}
+    label{display:block;margin:10px 0 5px;color:#d1d5db;font-size:.9rem}
+    input,select,textarea{width:100%;padding:10px;border-radius:8px;border:1px solid #282e3f;background:#1d212d;color:#fff}
+    .row{display:flex;justify-content:space-between;align-items:center;background:#1d212d;padding:10px;border-radius:8px;margin-top:10px}
+    .row input{width:auto}.btn{background:#5865f2;color:#fff;border:0;padding:10px 16px;border-radiu
