@@ -4,7 +4,6 @@ const {
   Client,
   GatewayIntentBits,
   Events,
-  SlashCommandBuilder,
   REST,
   Routes,
   EmbedBuilder,
@@ -45,36 +44,45 @@ const esc = (s) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
-function getChannels() {
-  const out = [];
-  for (const g of client.guilds.cache.values()) {
-    for (const c of g.channels.cache.values()) {
-      if (c.type === ChannelType.GuildText) out.push({ id: c.id, name: c.name });
-    }
-  }
-  return out;
-}
-
-function getRoles() {
-  const out = [];
-  for (const g of client.guilds.cache.values()) {
-    for (const r of g.roles.cache.values()) {
-      if (!r.managed && r.id !== g.id) out.push({ id: r.id, name: r.name });
-    }
-  }
-  return out;
-}
-
 const commands = [
-  new SlashCommandBuilder()
-    .setName('ban')
-    .setDescription('Ban member')
-    .addUserOption((o) => o.setName('user').setDescription('User').setRequired(true))
-    .addStringOption((o) => o.setName('reason').setDescription('Reason'))
-    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
-    .toJSON(),
-  new SlashCommandBuilder()
-    .setName('kick')
-    .setDescription('Kick member')
-    .addUser
-  
+  {
+    name: 'ban',
+    description: 'Ban member',
+    default_member_permissions: String(PermissionFlagsBits.BanMembers),
+    options: [
+      { name: 'user', description: 'User', type: 6, required: true },
+      { name: 'reason', description: 'Reason', type: 3, required: false },
+    ],
+  },
+  {
+    name: 'kick',
+    description: 'Kick member',
+    default_member_permissions: String(PermissionFlagsBits.KickMembers),
+    options: [
+      { name: 'user', description: 'User', type: 6, required: true },
+      { name: 'reason', description: 'Reason', type: 3, required: false },
+    ],
+  },
+  {
+    name: 'timeout',
+    description: 'Timeout member',
+    default_member_permissions: String(PermissionFlagsBits.ModerateMembers),
+    options: [
+      { name: 'user', description: 'User', type: 6, required: true },
+      { name: 'minutes', description: 'Minutes', type: 4, min_value: 1, max_value: 40320, required: true },
+      { name: 'reason', description: 'Reason', type: 3, required: false },
+    ],
+  },
+  {
+    name: 'clear',
+    description: 'Clear messages',
+    default_member_permissions: String(PermissionFlagsBits.ManageMessages),
+    options: [
+      { name: 'amount', description: 'Amount 1-100', type: 4, min_value: 1, max_value: 100, required: true },
+    ],
+  },
+  {
+    name: 'ticket',
+    description: 'Send ticket panel',
+    default_member_permissions: String(PermissionFlagsBits.ManageChannels),
+    
