@@ -22,32 +22,6 @@ const client = new Client({
 
 const commands = [
   new SlashCommandBuilder()
-    .setName('ping')
-    .setDescription('فحص سرعة استجابة البوت'),
-
-  new SlashCommandBuilder()
-    .setName('help')
-    .setDescription('عرض قائمة أوامر البوت'),
-
-  new SlashCommandBuilder()
-    .setName('server')
-    .setDescription('عرض معلومات السيرفر الحالي'),
-
-  new SlashCommandBuilder()
-    .setName('user')
-    .setDescription('عرض معلومات حسابك في ديسكورد'),
-
-  new SlashCommandBuilder()
-    .setName('say')
-    .setDescription('إرسال رسالة عبر البوت')
-    .addStringOption((opt) =>
-      opt
-        .setName('message')
-        .setDescription('النص الذي تريد أن يكتبه البوت')
-        .setRequired(true)
-    ),
-
-  new SlashCommandBuilder()
     .setName('clear')
     .setDescription('مسح عدد من الرسائل من الروم الحالي')
     .addIntegerOption((opt) =>
@@ -93,7 +67,41 @@ const commands = [
         .setDescription('السبب (اختياري)')
         .setRequired(false)
     )
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
+
+  new SlashCommandBuilder()
+    .setName('kick')
+    .setDescription('طرد عضو من السيرفر')
+    .addUserOption((opt) =>
+      opt
+        .setName('user')
+        .setDescription('العضو المراد طرده')
+        .setRequired(true)
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName('reason')
+        .setDescription('السبب (اختياري)')
+        .setRequired(false)
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.KickMembers),
+
+  new SlashCommandBuilder()
+    .setName('ban')
+    .setDescription('حظر عضو من السيرفر')
+    .addUserOption((opt) =>
+      opt
+        .setName('user')
+        .setDescription('العضو المراد حظره')
+        .setRequired(true)
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName('reason')
+        .setDescription('السبب (اختياري)')
+        .setRequired(false)
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
 ].map((cmd) => cmd.toJSON());
 
 client.once(Events.ClientReady, async (readyClient) => {
@@ -105,9 +113,9 @@ client.once(Events.ClientReady, async (readyClient) => {
       Routes.applicationCommands(readyClient.user.id),
       { body: commands }
     );
-    console.log('✅ تم تسجيل أوامر Slash بنجاح.');
+    console.log('✅ تم تسجيل الأوامر الإدارية بنجاح.');
   } catch (err) {
-    console.error('❌ فشل تسجيل أوامر Slash:', err.message);
+    console.error('❌ فشل تسجيل الأوامر الإدارية:', err.message);
   }
 });
 
@@ -115,84 +123,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
 
   try {
-    if (interaction.commandName === 'ping') {
-      const sent = await interaction.reply({
-        content: '🏓 جاري قياس السرعة...',
-        withResponse: true
-      });
-      const sentMsg = sent.resource?.message;
-      const roundtrip = sentMsg
-        ? sentMsg.createdTimestamp - interaction.createdTimestamp
-        : Math.round(client.ws.ping);
-
-      await interaction.editReply(
-        `🏓 بونغ!\n⏱️ سرعة الاستجابة: **${roundtrip}ms**\n📡 نبض البوابة (API): **${Math.round(client.ws.ping)}ms**`
-      );
-      return;
-    }
-
-    if (interaction.commandName === 'help') {
-      const embed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle('📜 قائمة أوامر البوت')
-        .setDescription(
-          [
-            '`/ping` — فحص سرعة استجابة البوت',
-            '`/help` — عرض قائمة الأوامر',
-            '`/server` — معلومات السيرفر الحالي',
-            '`/user` — معلومات حسابك',
-            '`/say` — إرسال رسالة عبر البوت',
-            '`/clear` — مسح عدد من الرسائل (من 1 إلى 100)',
-            '`/lock` — قفل الروم الحالي',
-            '`/unlock` — فتح الروم الحالي',
-            '`/timeout` — إعطاء تايم أوت لعضو بالدقائق'
-          ].join('\n')
-        );
-      await interaction.reply({ embeds: [embed] });
-      return;
-    }
-
-    if (interaction.commandName === 'server') {
-      if (!interaction.guild) {
-        await interaction.reply({ content: 'هذا الأمر يعمل داخل السيرفرات فقط.', ephemeral: true });
-        return;
-      }
-      const guild = interaction.guild;
-      const embed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle(`🏰 ${guild.name}`)
-        .setThumbnail(guild.iconURL())
-        .addFields(
-          { name: '🆔 معرف السيرفر', value: guild.id, inline: true },
-          { name: '👥 عدد الأعضاء', value: `${guild.memberCount}`, inline: true }
-        );
-      await interaction.reply({ embeds: [embed] });
-      return;
-    }
-
-    if (interaction.commandName === 'user') {
-      const user = interaction.user;
-      const embed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle(`👤 ${user.username}`)
-        .setThumbnail(user.displayAvatarURL())
-        .addFields(
-          { name: '🆔 معرف الحساب', value: user.id, inline: true },
-          { name: '📅 تاريخ إنشاء الحساب', value: `<t:${Math.floor(user.createdTimestamp / 1000)}:R>`, inline: true }
-        );
-      await interaction.reply({ embeds: [embed] });
-      return;
-    }
-
-    if (interaction.commandName === 'say') {
-      const text = interaction.options.getString('message', true);
-      await interaction.reply({ content: '✅ تم إرسال الرسالة.', ephemeral: true });
-      if (interaction.channel && interaction.channel.isTextBased()) {
-        await interaction.channel.send(text);
-      }
-      return;
-    }
-
     if (interaction.commandName === 'clear') {
       const amount = interaction.options.getInteger('amount', true);
       if (!interaction.channel || !interaction.channel.isTextBased() || !('bulkDelete' in interaction.channel)) {
@@ -255,6 +185,54 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
       await member.timeout(minutes * 60 * 1000, reason);
       await interaction.reply(`⏳ تم إعطاء **${targetUser.tag}** تايم أوت لمدة **${minutes}** دقيقة.\n📝 السبب: **${reason}**`);
+      return;
+    }
+
+    if (interaction.commandName === 'kick') {
+      if (!interaction.guild) {
+        await interaction.reply({ content: 'هذا الأمر يعمل داخل السيرفرات فقط.', ephemeral: true });
+        return;
+      }
+      const targetUser = interaction.options.getUser('user', true);
+      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
+
+      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+      if (!member) {
+        await interaction.reply({ content: 'لم أتمكن من العثور على هذا العضو في السيرفر.', ephemeral: true });
+        return;
+      }
+      if (!member.kickable) {
+        await interaction.reply({
+          content: 'لا أملك صلاحية طرد هذا العضو (تحقق من ترتيب رتبة البوت وصلاحية Kick Members).',
+          ephemeral: true
+        });
+        return;
+      }
+
+      await member.kick(reason);
+      await interaction.reply(`👢 تم طرد **${targetUser.tag}** من السيرفر.\n📝 السبب: **${reason}**`);
+      return;
+    }
+
+    if (interaction.commandName === 'ban') {
+      if (!interaction.guild) {
+        await interaction.reply({ content: 'هذا الأمر يعمل داخل السيرفرات فقط.', ephemeral: true });
+        return;
+      }
+      const targetUser = interaction.options.getUser('user', true);
+      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
+
+      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+      if (member && !member.bannable) {
+        await interaction.reply({
+          content: 'لا أملك صلاحية حظر هذا العضو (تحقق من ترتيب رتبة البوت وصلاحية Ban Members).',
+          ephemeral: true
+        });
+        return;
+      }
+
+      await interaction.guild.members.ban(targetUser.id, { reason });
+      await interaction.reply(`🔨 تم حظر **${targetUser.tag}** من السيرفر.\n📝 السبب: **${reason}**`);
     }
   } catch (err) {
     console.error('❌ خطأ أثناء تنفيذ الأمر:', err);
@@ -282,4 +260,3 @@ client.on(Events.GuildMemberAdd, async (member) => {
 });
 
 client.login(TOKEN);
-      
