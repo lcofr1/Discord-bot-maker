@@ -13,6 +13,7 @@ const {
   ChannelType,
   PermissionFlagsBits,
 } = require('discord.js');
+const { registerRateAndSend } = require('./rateAndSend');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -87,6 +88,23 @@ const commands = [
     default_member_permissions: String(PermissionFlagsBits.ManageChannels),
     options: [
       { name: 'channel', description: 'Text channel', type: 7, channel_types: [ChannelType.GuildText], required: false },
+    ],
+  },
+  {
+    name: 'rate',
+    description: 'Submit a rating from 1 to 5',
+    options: [
+      { name: 'stars', description: 'Rating 1-5', type: 4, min_value: 1, max_value: 5, required: true },
+      { name: 'comment', description: 'Your feedback or comment', type: 3, required: false },
+    ],
+  },
+  {
+    name: 'send',
+    description: 'Send a message to a channel',
+    default_member_permissions: String(PermissionFlagsBits.ManageMessages),
+    options: [
+      { name: 'message', description: 'Message text to send', type: 3, required: true },
+      { name: 'channel', description: 'Target text channel', type: 7, channel_types: [ChannelType.GuildText], required: false },
     ],
   },
 ];
@@ -218,6 +236,8 @@ client.on(Events.InteractionCreate, async (i) => {
   }
 });
 
+registerRateAndSend(client);
+
 app.post('/api/settings', (req, res) => {
   const b = req.body || {};
   if (typeof b.channelId === 'string') cfg.channelId = b.channelId;
@@ -254,4 +274,3 @@ app.get('/', (req, res) => {
 
 app.listen(PORT, '0.0.0.0', () => console.log(`Listening on ${PORT}`));
 client.login(TOKEN);
-    
