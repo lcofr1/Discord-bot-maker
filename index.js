@@ -24,6 +24,8 @@ if (!TOKEN) {
   process.exit(1);
 }
 
+app.use(express.json());
+
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
@@ -32,11 +34,106 @@ const client = new Client({
   ],
 });
 
-// تخزين مؤقت لطلبات الإرسال عبر البوت بانتظار موافقة Administrator
+const botSettings = {
+  ticketChannelId: '',
+  ticketSupportRoleId: '',
+  ticketPanelTitle: '🎫 نظام التذاكر',
+  ticketPanelDesc: 'اضغط على الزر بالأسفل لفتح تذكرة خاصة والتواصل مع الإدارة.',
+  ticketWelcomeMsg: 'أهلاً بك {user}، اكتب مشكلتك هنا وسيتم الرد عليك.',
+  feedbackEnabled: true,
+  feedbackChannelId: '',
+  sayRequireAdminApproval: true,
+  sayDefaultChannelId: '',
+  broadcastDefaultChannelId: '',
+  broadcastIncludeDms: false,
+};
+
 const pendingSayRequests = new Map();
 
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getGuildTextChannels() {
+  const list = [];
+  for (const guild of client.guilds.cache.values()) {
+    for (const ch of guild.channels.cache.values()) {
+      if (ch.type === ChannelType.GuildText) {
+        list.push({
+          id: ch.id,
+          name: ch.name,
+          guildName: guild.name,
+        });
+      }
+    }
+  }
+  return list;
+}
+
+function getGuildRoles() {
+  const list = [];
+  for (const guild of client.guilds.cache.values()) {
+    for (const role of guild.roles.cache.values()) {
+      if (!role.managed && role.id !== guild.id) {
+        list.push({
+          id: role.id,
+          name: role.name,
+          guildName: guild.name,
+        });
+      }
+    }
+  }
+  return list;
+}
+
+async function runBroadcast(guild, messageText, targetChannel) {
+  let channelSent = false;
+  let dmSentCount = 0;
+  let dmFailedCount = 0;
+
+  const broadcastEmbed = new EmbedBuilder()
+    .setTitle('📢 برودكاست')
+    .setDescription(messageText)
+    .setColor(0x5865f2)
+    .setTimestamp();
+
+  if (targetChannel && targetChannel.isTextBased()) {
+    await targetChannel.send({
+      content: '@everyone',
+      embeds: [broadcastEmbed],
+      allowedMentions: { parse: ['everyone'] },
+    });
+    channelSent = true;
+  }
+
+  if (botSettings.broadcastIncludeDms && guild) {
+    const members = await guild.members.fetch().catch(() => null);
+    if (members) {
+      for (const member of members.values()) {
+        if (member.user.bot) continue;
+        try {
+          await member.send({ embeds: [broadcastEmbed] });
+          dmSentCount += 1;
+        } catch {
+          dmFailedCount += 1;
+        }
+        await sleep(350);
+      }
+    }
+  }
+
+  return { channelSent, dmSentCount, dmFailedCount };
+}
+
 const commands = [
-  // الإدارة
   new SlashCommandBuilder()
     .setName('ban')
     .setDescription('حظر عضو من السيرفر')
@@ -95,7 +192,6 @@ const commands = [
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .toJSON(),
 
-  // التذاكر
   new SlashCommandBuilder()
     .setName('ticket')
     .setDescription('إرسال بانل نظام التذاكر')
@@ -109,7 +205,6 @@ const commands = [
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
     .toJSON(),
 
-  // الفيدباك
   new SlashCommandBuilder()
     .setName('feedback')
     .setDescription('إرسال رأيك أو تقييمك (فيدباك)')
@@ -133,7 +228,6 @@ const commands = [
     )
     .toJSON(),
 
-  // الإرسال عبر البوت بموافقة Administrator
   new SlashCommandBuilder()
     .setName('say')
     .setDescription('طلب إرسال رسالة عبر البوت (تحتاج موافقة Administrator)')
@@ -147,6 +241,22 @@ const commands = [
         .addChannelTypes(ChannelType.GuildText)
         .setRequired(false)
     )
+    .toJSON(),
+
+  new SlashCommandBuilder()
+    .setName('broadcast')
+    .setDescription('إرسال برودكاست للكل (لـ Administrator فقط)')
+    .addStringOption((o) =>
+      o.setName('message').setDescription('نص البرودكاست').setRequired(true)
+    )
+    .addChannelOption((o) =>
+      o
+        .setName('channel')
+        .setDescription('روم البرودكاست (اختياري)')
+        .addChannelTypes(ChannelType.GuildText)
+        .setRequired(false)
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .toJSON(),
 ];
 
@@ -165,7 +275,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
   try {
     if (!interaction.guild) return;
 
-    // 1) أوامر السلاش
     if (interaction.isChatInputCommand()) {
       const { commandName } = interaction;
 
@@ -238,14 +347,21 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
 
       if (commandName === 'ticket') {
-        const targetChannel = interaction.options.getChannel('channel') || interaction.channel;
+        const optionCh = interaction.options.getChannel('channel');
+        const configuredCh = botSettings.ticketChannelId
+          ? await interaction.guild.channels.fetch(botSettings.ticketChannelId).catch(() => null)
+          : null;
+        const targetChannel = optionCh || configuredCh || interaction.channel;
+
         if (!targetChannel || !targetChannel.isTextBased()) {
           return interaction.reply({ content: '❌ روم غير صالح.', ephemeral: true });
         }
 
         const panelEmbed = new EmbedBuilder()
-          .setTitle('🎫 نظام التذاكر')
-          .setDescription('اضغط على الزر بالأسفل لفتح تذكرة خاصة والتواصل مع الإدارة.')
+          .setTitle(botSettings.ticketPanelTitle || '🎫 نظام التذاكر')
+          .setDescription(
+            botSettings.ticketPanelDesc || 'اضغط على الزر بالأسفل لفتح تذكرة خاصة والتواصل مع الإدارة.'
+          )
           .setColor(0x5865f2);
 
         const panelRow = new ActionRowBuilder().addComponents(
@@ -263,13 +379,23 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
 
       if (commandName === 'feedback') {
+        if (!botSettings.feedbackEnabled) {
+          return interaction.reply({
+            content: '⚠️ نظام الفيدباك معطّل حالياً من لوحة التحكم.',
+            ephemeral: true,
+          });
+        }
+
         const rating = interaction.options.getInteger('rating', true);
         const message = interaction.options.getString('message', true);
         const explicitChannel = interaction.options.getChannel('channel');
+        const configuredChannel = botSettings.feedbackChannelId
+          ? await interaction.guild.channels.fetch(botSettings.feedbackChannelId).catch(() => null)
+          : null;
         const fallbackChannel = interaction.guild.channels.cache.find(
           (ch) => ch.type === ChannelType.GuildText && ch.name.toLowerCase().includes('feedback')
         );
-        const targetChannel = explicitChannel || fallbackChannel || interaction.channel;
+        const targetChannel = explicitChannel || configuredChannel || fallbackChannel || interaction.channel;
 
         if (!targetChannel || !targetChannel.isTextBased()) {
           return interaction.reply({ content: '❌ تعذر تحديد روم الفيدباك.', ephemeral: true });
@@ -295,10 +421,22 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
       if (commandName === 'say') {
         const text = interaction.options.getString('message', true);
-        const targetChannel = interaction.options.getChannel('channel') || interaction.channel;
+        const optionCh = interaction.options.getChannel('channel');
+        const configuredCh = botSettings.sayDefaultChannelId
+          ? await interaction.guild.channels.fetch(botSettings.sayDefaultChannelId).catch(() => null)
+          : null;
+        const targetChannel = optionCh || configuredCh || interaction.channel;
 
         if (!targetChannel || !targetChannel.isTextBased()) {
           return interaction.reply({ content: '❌ روم غير صالح.', ephemeral: true });
+        }
+
+        if (!botSettings.sayRequireAdminApproval) {
+          await targetChannel.send(text);
+          return interaction.reply({
+            content: `✅ تم إرسال الرسالة إلى ${targetChannel.toString()}.`,
+            ephemeral: true,
+          });
         }
 
         const requestId = `${interaction.id}`;
@@ -336,9 +474,39 @@ client.on(Events.InteractionCreate, async (interaction) => {
           components: [approvalRow],
         });
       }
+
+      if (commandName === 'broadcast') {
+        const memberPerms = interaction.memberPermissions;
+        if (!memberPerms || !memberPerms.has(PermissionFlagsBits.Administrator)) {
+          return interaction.reply({
+            content: '❌ هذا الأمر متاح لأعضاء صلاحية **Administrator** فقط.',
+            ephemeral: true,
+          });
+        }
+
+        await interaction.deferReply({ ephemeral: true });
+
+        const text = interaction.options.getString('message', true);
+        const optionCh = interaction.options.getChannel('channel');
+        const configuredCh = botSettings.broadcastDefaultChannelId
+          ? await interaction.guild.channels.fetch(botSettings.broadcastDefaultChannelId).catch(() => null)
+          : null;
+        const targetChannel = optionCh || configuredCh || interaction.channel;
+
+        const result = await runBroadcast(interaction.guild, text, targetChannel);
+
+        return interaction.editReply({
+          content: `✅ تم إرسال البرودكاست.${
+            result.channelSent && targetChannel ? ` الروم: ${targetChannel.toString()}.` : ''
+          }${
+            botSettings.broadcastIncludeDms
+              ? ` الخاص (DM): تم الإرسال لـ ${result.dmSentCount} (فشل: ${result.dmFailedCount}).`
+              : ''
+          }`,
+        });
+      }
     }
 
-    // 2) أزرار التذاكر والموافقة على /say
     if (interaction.isButton()) {
       if (interaction.customId === 'open_ticket') {
         const existingChannel = interaction.guild.channels.cache.find(
@@ -352,36 +520,57 @@ client.on(Events.InteractionCreate, async (interaction) => {
           });
         }
 
+        const overwrites = [
+          {
+            id: interaction.guild.roles.everyone.id,
+            deny: [PermissionFlagsBits.ViewChannel],
+          },
+          {
+            id: interaction.user.id,
+            allow: [
+              PermissionFlagsBits.ViewChannel,
+              PermissionFlagsBits.SendMessages,
+              PermissionFlagsBits.ReadMessageHistory,
+            ],
+          },
+          {
+            id: client.user.id,
+            allow: [
+              PermissionFlagsBits.ViewChannel,
+              PermissionFlagsBits.SendMessages,
+              PermissionFlagsBits.ManageChannels,
+            ],
+          },
+        ];
+
+        if (botSettings.ticketSupportRoleId) {
+          overwrites.push({
+            id: botSettings.ticketSupportRoleId,
+            allow: [
+              PermissionFlagsBits.ViewChannel,
+              PermissionFlagsBits.SendMessages,
+              PermissionFlagsBits.ReadMessageHistory,
+            ],
+          });
+        }
+
         const ticketChannel = await interaction.guild.channels.create({
           name: `ticket-${interaction.user.id}`,
           type: ChannelType.GuildText,
-          permissionOverwrites: [
-            {
-              id: interaction.guild.roles.everyone.id,
-              deny: [PermissionFlagsBits.ViewChannel],
-            },
-            {
-              id: interaction.user.id,
-              allow: [
-                PermissionFlagsBits.ViewChannel,
-                PermissionFlagsBits.SendMessages,
-                PermissionFlagsBits.ReadMessageHistory,
-              ],
-            },
-            {
-              id: client.user.id,
-              allow: [
-                PermissionFlagsBits.ViewChannel,
-                PermissionFlagsBits.SendMessages,
-                PermissionFlagsBits.ManageChannels,
-              ],
-            },
-          ],
+          permissionOverwrites: overwrites,
         });
+
+        const welcomeText = (
+          botSettings.ticketWelcomeMsg || 'أهلاً بك {user}، اكتب مشكلتك هنا وسيتم الرد عليك.'
+        ).replaceAll('{user}', interaction.user.toString());
+
+        const staffMention = botSettings.ticketSupportRoleId
+          ? `<@&${botSettings.ticketSupportRoleId}>`
+          : '';
 
         const welcomeTicketEmbed = new EmbedBuilder()
           .setTitle('🎫 تذكرة جديدة')
-          .setDescription(`أهلاً بك ${interaction.user.toString()}، اكتب مشكلتك هنا وسيتم الرد عليك.`)
+          .setDescription(welcomeText)
           .setColor(0x22c55e);
 
         const closeRow = new ActionRowBuilder().addComponents(
@@ -391,10 +580,16 @@ client.on(Events.InteractionCreate, async (interaction) => {
             .setStyle(ButtonStyle.Danger)
         );
 
+        const mentionContent = [interaction.user.toString(), staffMention].filter(Boolean).join(' ');
+
         await ticketChannel.send({
-          content: interaction.user.toString(),
+          content: mentionContent,
           embeds: [welcomeTicketEmbed],
           components: [closeRow],
+          allowedMentions: {
+            users: [interaction.user.id],
+            roles: botSettings.ticketSupportRoleId ? [botSettings.ticketSupportRoleId] : [],
+          },
         });
 
         return interaction.reply({
@@ -411,105 +606,4 @@ client.on(Events.InteractionCreate, async (interaction) => {
         return;
       }
 
-      if (interaction.customId.startsWith('say_approve:') || interaction.customId.startsWith('say_reject:')) {
-        const memberPerms = interaction.memberPermissions;
-        if (!memberPerms || !memberPerms.has(PermissionFlagsBits.Administrator)) {
-          return interaction.reply({
-            content: '❌ هذا الإجراء متاح فقط لأعضاء صلاحية **Administrator**.',
-            ephemeral: true,
-          });
-        }
-
-        const [action, requestId] = interaction.customId.split(':');
-        const reqData = pendingSayRequests.get(requestId);
-
-        if (!reqData) {
-          return interaction.update({
-            content: '⚠️ انتهت صلاحية هذا الطلب أو تم التعامل معه مسبقاً.',
-            components: [],
-          });
-        }
-
-        pendingSayRequests.delete(requestId);
-
-        if (action === 'say_approve') {
-          const destChannel = await interaction.guild.channels.fetch(reqData.channelId).catch(() => null);
-          if (!destChannel || !destChannel.isTextBased()) {
-            return interaction.update({
-              content: '❌ تعذر العثور على الروم المستهدف لإرسال الرسالة.',
-              components: [],
-            });
-          }
-
-          await destChannel.send(reqData.message);
-
-          const approvedEmbed = EmbedBuilder.from(interaction.message.embeds[0] || new EmbedBuilder())
-            .setColor(0x22c55e)
-            .addFields({
-              name: 'الحالة',
-              value: `✅ تمت الموافقة بواسطة ${interaction.user.tag}`,
-              inline: false,
-            });
-
-          return interaction.update({
-            embeds: [approvedEmbed],
-            components: [],
-          });
-        }
-
-        if (action === 'say_reject') {
-          const rejectedEmbed = EmbedBuilder.from(interaction.message.embeds[0] || new EmbedBuilder())
-            .setColor(0xef4444)
-            .addFields({
-              name: 'الحالة',
-              value: `❌ تم الرفض بواسطة ${interaction.user.tag}`,
-              inline: false,
-            });
-
-          return interaction.update({
-            embeds: [rejectedEmbed],
-            components: [],
-          });
-        }
-      }
-    }
-  } catch (err) {
-    console.error('❌ Interaction error:', err);
-    const errorPayload = { content: '❌ حدث خطأ أثناء تنفيذ الطلب.', ephemeral: true };
-    if (interaction.replied || interaction.deferred) {
-      return interaction.followUp(errorPayload).catch(() => {});
-    }
-    return interaction.reply(errorPayload).catch(() => {});
-  }
-});
-
-app.get('/', (req, res) => {
-  const status = client.user ? `Online (${client.user.tag})` : 'Starting...';
-  res.type('html').send(`<!DOCTYPE html>
-<html lang="ar" dir="rtl">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Server Bot Status</title>
-  <style>
-    body { font-family: system-ui, sans-serif; background: #0f1117; color: #f3f4f6; margin: 0; padding: 20px; }
-    .box { max-width: 680px; margin: auto; background: #181b24; padding: 18px; border-radius: 12px; border: 1px solid #262b38; }
-    h1 { margin-top: 0; font-size: 1.35rem; }
-    .st { padding: 10px 12px; background: #11141c; border-radius: 8px; }
-  </style>
-</head>
-<body>
-  <div class="box">
-    <h1>حالة البوت</h1>
-    <div class="st">الحالة: ${status}</div>
-  </div>
-</body>
-</html>`);
-});
-
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`🌐 HTTP server running on port ${PORT}`);
-});
-
-client.login(TOKEN);
-          
+      if (interaction.custom
