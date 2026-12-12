@@ -344,65 +344,38 @@ function registerDashboard(client, state = {}) {
         ? '<div class="empty">لا توجد سجلات إدارية حتى الآن.</div>'
         : state.modLogs.map((l) => '<div class="log-row">' + esc(l) + '</div>').join('');
 
-    const html = [
-      '<!DOCTYPE html>',
-      '<html lang="ar" dir="rtl">',
-      '<head>',
-      '<meta charset="UTF-8" />',
-      '<meta name="viewport" content="width=device-width,initial-scale=1.0" />',
-      '<title>لوحة التحكم المتطورة</title>',
-      '<style>',
-      ':root{--bg:#070b14;--card:#0f172a;--border:#1e293b;--text:#f8fafc;--muted:#94a3b8;--accent:#3b82f6;--accent-hover:#2563eb;--danger:#dc2626;--warn:#d97706}',
-      '*{box-sizing:border-box}',
-      'body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:radial-gradient(circle at top right,#111c36 0%,var(--bg) 55%);color:var(--text);min-height:100vh}',
-      '.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:rgba(15,23,42,0.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}',
-      '.top-right{display:flex;align-items:center;gap:12px}',
-      '.dots-btn{width:42px;height:42px;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:22px;cursor:pointer;display:flex;align-items:center;justify-content:center}',
-      '.dots-btn:hover{background:var(--accent);border-color:var(--accent)}',
-      '.title{margin:0;font-size:16px;font-weight:800}',
-      '.sub{font-size:12px;color:var(--muted)}',
-      '.top-actions{display:flex;align-items:center;gap:8px}',
-      '.pill{background:rgba(59,130,246,0.14);color:#93c5fd;border:1px solid rgba(59,130,246,0.35);padding:6px 11px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}',
-      '.refresh-btn{background:#1e293b;color:#e2e8f0;border:1px solid #334155;padding:7px 11px;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer}',
-      '.backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:40}',
-      '.backdrop.open{display:block}',
-      '.sidebar{position:fixed;top:0;right:-290px;width:280px;height:100%;background:var(--card);border-left:1px solid var(--border);z-index:50;padding:18px 14px;transition:right .22s ease;display:flex;flex-direction:column;gap:8px}',
-      '.sidebar.open{right:0}',
-      '.side-head{display:flex;align-items:center;justify-content:space-between;padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:6px}',
-      '.close-btn{background:#1e293b;color:#cbd5e1;border:0;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700}',
-      '.nav-btn{width:100%;padding:12px 14px;border-radius:11px;border:1px solid transparent;background:transparent;color:#cbd5e1;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:space-between}',
-      '.nav-btn:hover{background:#1e293b;color:#fff}',
-      '.nav-btn.active{background:var(--accent);color:#fff;border-color:#60a5fa}',
-      '.container{max-width:880px;margin:0 auto;padding:16px}',
-      '.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}',
-      '@media(max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}}',
-      '.stat{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px;text-align:center}',
-      '.stat span{font-size:12px;color:var(--muted);display:block}',
-      '.stat b{font-size:18px;color:#60a5fa;margin-top:4px;display:block}',
-      '.panel{display:none}',
-      '.panel.active{display:block}',
-      '.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:14px}',
-      '.card h3{margin:0 0 10px;font-size:16px;font-weight:800}',
-      '.hint{font-size:12px;color:var(--muted);margin-top:4px}',
-      'label{display:block;margin-top:11px;font-size:13px;color:#cbd5e1;font-weight:600}',
-      'input,select,textarea{width:100%;padding:10px 12px;margin-top:6px;border-radius:10px;border:1px solid #334155;background:var(--bg);color:#fff;font-size:14px;font-family:inherit}',
-      '.grid-2,.grid-3{display:grid;grid-template-columns:1fr;gap:10px}',
-      '@media(min-width:640px){.grid-2{grid-template-columns:repeat(2,1fr)}.grid-3{grid-template-columns:repeat(3,1fr)}}',
-      '.btn{margin-top:12px;width:100%;padding:11px 14px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:800;font-size:14px;cursor:pointer}',
-      '.btn:hover{background:var(--accent-hover)}',
-      '.btn-secondary{background:#1e293b;border:1px solid #334155}',
-      '.btn-warn{background:var(--warn)}',
-      '.btn-danger{background:var(--danger)}',
-      '.msg{margin-top:8px;font-size:13px;font-weight:700;min-height:18px}',
-      '.item{background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:11px 13px;margin-top:8px}',
-      '.item-top{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}',
-      '.item p{margin:6px 0 4px;font-size:14px;color:#f8fafc}',
-      '.item small{color:#60a5fa}',
-      '.log-row{background:var(--bg);border-right:3px solid var(--accent);padding:8px 11px;border-radius:8px;margin-top:7px;font-size:13px;color:#e2e8f0}',
-      '.empty{color:var(--muted);font-size:13px;padding:8px 0}',
-      '</style>',
-      '</head>',
-      '<body>',
-      '<header class="topbar"><div class="top-right"><button type="button" class="dots-btn" onclick="toggleMenu()">⋮</button><div><h1 class="title">لوحة تحكم البوت</h1><div class="sub" id="botStatus">' + statusText + '</div></div></div><div class="top-actions"><span class="pill" id="pingPill">Ping: ' + (client.ws.ping || 0) + 'ms</span><button type="button" class="refresh-btn" onclick="refreshData(true)">تحديث</button></div></header>',
-      '<div id="backdrop" class="backdrop" onclick="closeMenu()"></div>',
-      '<aside id="sidebar" class="sidebar"><div class="side-head"><b>القوائم الرئيسية</b><button type="button" class="close-btn" onclick="closeMenu()">✕</button></div><button type="button" id="nav-tickets" class="nav-btn active" onclick="switchTab(\'tickets\')"><span>قائمة التكتات</span><span>🎫</span></button><button type="button" id="nav-ratings" class="nav-btn" onclick="switchTab(\'ratings\')"><span>قائمة التقييم</span><span>⭐</span></button><button type="button" id="nav-mod" class="nav-btn" onclick="switchTab(\'mod\')"><span>قائمة الإدارة</span><span>🛡️</span></button><button type="button" id="nav-w
+    const html = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0" />
+<title>لوحة التحكم المتطورة</title>
+<style>
+:root{--bg:#070b14;--card:#0f172a;--border:#1e293b;--text:#f8fafc;--muted:#94a3b8;--accent:#3b82f6;--accent-hover:#2563eb;--danger:#dc2626;--warn:#d97706}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:radial-gradient(circle at top right,#111c36 0%,var(--bg) 55%);color:var(--text);min-height:100vh}
+.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:rgba(15,23,42,0.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.top-right{display:flex;align-items:center;gap:12px}
+.dots-btn{width:42px;height:42px;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:22px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.dots-btn:hover{background:var(--accent);border-color:var(--accent)}
+.title{margin:0;font-size:16px;font-weight:800}
+.sub{font-size:12px;color:var(--muted)}
+.top-actions{display:flex;align-items:center;gap:8px}
+.pill{background:rgba(59,130,246,0.14);color:#93c5fd;border:1px solid rgba(59,130,246,0.35);padding:6px 11px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+.refresh-btn{background:#1e293b;color:#e2e8f0;border:1px solid #334155;padding:7px 11px;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer}
+.backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:40}
+.backdrop.open{display:block}
+.sidebar{position:fixed;top:0;right:-290px;width:280px;height:100%;background:var(--card);border-left:1px solid var(--border);z-index:50;padding:18px 14px;transition:right .22s ease;display:flex;flex-direction:column;gap:8px}
+.sidebar.open{right:0}
+.side-head{display:flex;align-items:center;justify-content:space-between;padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:6px}
+.close-btn{background:#1e293b;color:#cbd5e1;border:0;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700}
+.nav-btn{width:100%;padding:12px 14px;border-radius:11px;border:1px solid transparent;background:transparent;color:#cbd5e1;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:space-between}
+.nav-btn:hover{background:#1e293b;color:#fff}
+.nav-btn.active{background:var(--accent);color:#fff;border-color:#60a5fa}
+.container{max-width:880px;margin:0 auto;padding:16px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
+@media(max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px;text-align:center}
+.stat span{font-size:12px;color:var(--muted);display:block}
+.stat b{font-size:18px
+
