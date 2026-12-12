@@ -21,617 +21,231 @@ const client = new Client({
   ]
 });
 
-function buildGeneratedBotFiles(botName, includeModeration, includeWelcome) {
-  const safeName = (botName || 'MyDiscordBot').trim() || 'MyDiscordBot';
-  const intentsList = ['GatewayIntentBits.Guilds'];
-  if (includeWelcome) {
-    intentsList.push('GatewayIntentBits.GuildMembers');
-  }
+function generateBotPackage(botName, modEnabled, welcomeEnabled) {
+  const cleanName = (botName || 'DiscordBot').trim() || 'DiscordBot';
+  const safeTitle = cleanName.replace(/[`'"]/g, '');
+  const intents = ['GatewayIntentBits.Guilds'];
+  if (welcomeEnabled) intents.push('GatewayIntentBits.GuildMembers');
 
-  const slashBuilders = [];
-  const handlers = [];
-
-  if (includeModeration) {
-    slashBuilders.push(
-`  new SlashCommandBuilder()
-    .setName('clear')
-    .setDescription('مسح عدد من الرسائل من الروم الحالي')
-    .addIntegerOption((opt) =>
-      opt.setName('amount').setDescription('عدد الرسائل (من 1 إلى 100)').setMinValue(1).setMaxValue(100).setRequired(true)
-    )
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
-
-  new SlashCommandBuilder()
-    .setName('lock')
-    .setDescription('قفل الروم الحالي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
-
-  new SlashCommandBuilder()
-    .setName('unlock')
-    .setDescription('فتح الروم الحالي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
-
-  new SlashCommandBuilder()
-    .setName('timeout')
-    .setDescription('إعطاء تايم أوت لعضو لمدة محددة')
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true))
-    .addIntegerOption((opt) => opt.setName('minutes').setDescription('المدة بالدقائق (1 إلى 40320)').setMinValue(1).setMaxValue(40320).setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب').setRequired(false))
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
-
-  new SlashCommandBuilder()
-    .setName('kick')
-    .setDescription('طرد عضو من السيرفر')
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب').setRequired(false))
-    .setDefaultMemberPermissions(PermissionFlagsBits.KickMembers),
-
-  new SlashCommandBuilder()
-    .setName('ban')
-    .setDescription('حظر عضو من السيرفر')
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب').setRequired(false))
-    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)`
-    );
-
-    handlers.push(
-`    if (interaction.commandName === 'clear') {
-      const amount = interaction.options.getInteger('amount', true);
-      if (!interaction.channel || !interaction.channel.isTextBased() || !('bulkDelete' in interaction.channel)) {
-        await interaction.reply({ content: 'لا يمكن مسح الرسائل في هذا الروم.', ephemeral: true });
-        return;
-      }
-      const deleted = await interaction.channel.bulkDelete(amount, true);
-      await interaction.reply({ content: '🧹 تم مسح ' + deleted.size + ' رسالة بنجاح.', ephemeral: true });
-      return;
-    }
-
-    if (interaction.commandName === 'lock') {
-      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) {
-        await interaction.reply({ content: 'لا يمكن قفل هذا الروم.', ephemeral: true });
-        return;
-      }
-      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: false });
-      await interaction.reply('🔒 تم قفل الروم بنجاح.');
-      return;
-    }
-
-    if (interaction.commandName === 'unlock') {
-      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) {
-        await interaction.reply({ content: 'لا يمكن فتح هذا الروم.', ephemeral: true });
-        return;
-      }
-      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: null });
-      await interaction.reply('🔓 تم فتح الروم بنجاح.');
-      return;
-    }
-
-    if (interaction.commandName === 'timeout') {
-      if (!interaction.guild) return;
-      const targetUser = interaction.options.getUser('user', true);
-      const minutes = interaction.options.getInteger('minutes', true);
-      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
-      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (!member || !member.moderatable) {
-        await interaction.reply({ content: 'تعذر إعطاء تايم أوت لهذا العضو (تحقق من الصلاحيات والرتب).', ephemeral: true });
-        return;
-      }
-      await member.timeout(minutes * 60 * 1000, reason);
-      await interaction.reply('⏳ تم إعطاء ' + targetUser.tag + ' تايم أوت لمدة ' + minutes + ' دقيقة.\\n📝 السبب: ' + reason);
-      return;
-    }
-
-    if (interaction.commandName === 'kick') {
-      if (!interaction.guild) return;
-      const targetUser = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
-      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (!member || !member.kickable) {
-        await interaction.reply({ content: 'تعذر طرد هذا العضو (تحقق من الصلاحيات والرتب).', ephemeral: true });
-        return;
-      }
-      await member.kick(reason);
-      await interaction.reply('👢 تم طرد ' + targetUser.tag + ' من السيرفر.\\n📝 السبب: ' + reason);
-      return;
-    }
-
-    if (interaction.commandName === 'ban') {
-      if (!interaction.guild) return;
-      const targetUser = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
-      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (member && !member.bannable) {
-        await interaction.reply({ content: 'تعذر حظر هذا العضو (تحقق من الصلاحيات والرتب).', ephemeral: true });
-        return;
-      }
-      await interaction.guild.members.ban(targetUser.id, { reason });
-      await interaction.reply('🔨 تم حظر ' + targetUser.tag + ' من السيرفر.\\n📝 السبب: ' + reason);
-      return;
-    }`
-    );
-  }
-
-  const welcomeBlock = includeWelcome
-    ? `
-client.on(Events.GuildMemberAdd, async (member) => {
-  if (!WELCOME_CHANNEL_ID) return;
-  const channel = member.guild.channels.cache.get(WELCOME_CHANNEL_ID);
-  if (!channel || !channel.isTextBased()) return;
-
-  const embed = new EmbedBuilder()
-    .setColor(0x5865f2)
-    .setTitle('أهلاً بك في ${safeName.replace(/'/g, '')} 👋')
-    .setDescription('مرحباً ' + member.user.username + '، نورت السيرفر!')
-    .setThumbnail(member.user.displayAvatarURL())
-    .setTimestamp();
-
-  await channel.send({ embeds: [embed] });
-});`
+  const modCmds = modEnabled
+    ? [
+        "new SlashCommandBuilder().setName('clear').setDescription('Clear messages').addIntegerOption((o)=>o.setName('amount').setDescription('1-100').setMinValue(1).setMaxValue(100).setRequired(true)).setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)",
+        "new SlashCommandBuilder().setName('lock').setDescription('Lock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)",
+        "new SlashCommandBuilder().setName('unlock').setDescription('Unlock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)",
+        "new SlashCommandBuilder().setName('timeout').setDescription('Timeout member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addIntegerOption((o)=>o.setName('minutes').setDescription('1-40320').setMinValue(1).setMaxValue(40320).setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)",
+        "new SlashCommandBuilder().setName('kick').setDescription('Kick member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)",
+        "new SlashCommandBuilder().setName('ban').setDescription('Ban member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)"
+      ].join(',\n    ')
     : '';
 
-  const generatedIndexJs =
-`require('dotenv').config();
-const {
-  Client,
-  GatewayIntentBits,
-  Events,
-  REST,
-  Routes,
-  SlashCommandBuilder,
-  PermissionFlagsBits,
-  EmbedBuilder
-} = require('discord.js');
+  const modCode = modEnabled
+    ? [
+        "    if (interaction.commandName === 'clear') {",
+        "      const amt = interaction.options.getInteger('amount', true);",
+        "      if (!interaction.channel || !('bulkDelete' in interaction.channel)) return interaction.reply({ content: 'Cannot clear here.', ephemeral: true });",
+        "      const del = await interaction.channel.bulkDelete(amt, true);",
+        "      return interaction.reply({ content: 'Cleared ' + del.size + ' messages.', ephemeral: true });",
+        "    }",
+        "    if (interaction.commandName === 'lock') {",
+        "      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) return interaction.reply({ content: 'Cannot lock here.', ephemeral: true });",
+        "      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: false });",
+        "      return interaction.reply('Channel locked.');",
+        "    }",
+        "    if (interaction.commandName === 'unlock') {",
+        "      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) return interaction.reply({ content: 'Cannot unlock here.', ephemeral: true });",
+        "      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: null });",
+        "      return interaction.reply('Channel unlocked.');",
+        "    }",
+        "    if (interaction.commandName === 'timeout') {",
+        "      if (!interaction.guild) return;",
+        "      const u = interaction.options.getUser('user', true);",
+        "      const m = interaction.options.getInteger('minutes', true);",
+        "      const r = interaction.options.getString('reason') || 'No reason';",
+        "      const mem = await interaction.guild.members.fetch(u.id).catch(() => null);",
+        "      if (!mem || !mem.moderatable) return interaction.reply({ content: 'Cannot timeout member.', ephemeral: true });",
+        "      await mem.timeout(m * 60 * 1000, r);",
+        "      return interaction.reply('Timed out ' + u.tag + ' for ' + m + 'm. Reason: ' + r);",
+        "    }",
+        "    if (interaction.commandName === 'kick') {",
+        "      if (!interaction.guild) return;",
+        "      const u = interaction.options.getUser('user', true);",
+        "      const r = interaction.options.getString('reason') || 'No reason';",
+        "      const mem = await interaction.guild.members.fetch(u.id).catch(() => null);",
+        "      if (!mem || !mem.kickable) return interaction.reply({ content: 'Cannot kick member.', ephemeral: true });",
+        "      await mem.kick(r);",
+        "      return interaction.reply('Kicked ' + u.tag + '. Reason: ' + r);",
+        "    }",
+        "    if (interaction.commandName === 'ban') {",
+        "      if (!interaction.guild) return;",
+        "      const u = interaction.options.getUser('user', true);",
+        "      const r = interaction.options.getString('reason') || 'No reason';",
+        "      const mem = await interaction.guild.members.fetch(u.id).catch(() => null);",
+        "      if (mem && !mem.bannable) return interaction.reply({ content: 'Cannot ban member.', ephemeral: true });",
+        "      await interaction.guild.members.ban(u.id, { reason: r });",
+        "      return interaction.reply('Banned ' + u.tag + '. Reason: ' + r);",
+        "    }"
+      ].join('\n')
+    : '';
 
-const TOKEN = process.env.DISCORD_TOKEN || 'PUT_YOUR_BOT_TOKEN_HERE';
-const WELCOME_CHANNEL_ID = process.env.WELCOME_CHANNEL_ID || '';
+  const welcomeCode = welcomeEnabled
+    ? [
+        "client.on(Events.GuildMemberAdd, async (member) => {",
+        "  if (!WELCOME_CHANNEL_ID) return;",
+        "  const ch = member.guild.channels.cache.get(WELCOME_CHANNEL_ID);",
+        "  if (!ch || !ch.isTextBased()) return;",
+        "  const emb = new EmbedBuilder().setColor(0x5865f2).setTitle('Welcome to " + safeTitle + "').setDescription('Welcome ' + member.user.username + '!').setThumbnail(member.user.displayAvatarURL());",
+        "  await ch.send({ embeds: [emb] });",
+        "});"
+      ].join('\n')
+    : '';
 
-const client = new Client({
-  intents: [
-    ${intentsList.join(',\n    ')}
-  ]
-});
+  const indexJs = [
+    "require('dotenv').config();",
+    "const { Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');",
+    "const TOKEN = process.env.DISCORD_TOKEN || '';",
+    "const WELCOME_CHANNEL_ID = process.env.WELCOME_CHANNEL_ID || '';",
+    "const client = new Client({ intents: [" + intents.join(', ') + "] });",
+    "const commands = [" + modCmds + "].map((c) => c.toJSON());",
+    "client.once(Events.ClientReady, async (c) => {",
+    "  console.log('Bot online:', c.user.tag);",
+    "  const rest = new REST({ version: '10' }).setToken(TOKEN);",
+    "  await rest.put(Routes.applicationCommands(c.user.id), { body: commands });",
+    "  console.log('Commands registered.');",
+    "});",
+    "client.on(Events.InteractionCreate, async (interaction) => {",
+    "  if (!interaction.isChatInputCommand()) return;",
+    "  try {",
+    modCode,
+    "  } catch (e) {",
+    "    console.error(e);",
+    "    if (!interaction.replied) await interaction.reply({ content: 'Error running command.', ephemeral: true }).catch(() => {});",
+    "  }",
+    "});",
+    welcomeCode,
+    "client.login(TOKEN);"
+  ].join('\n');
 
-const commands = [
-${slashBuilders.join(',\n')}
-].map((cmd) => cmd.toJSON());
-
-client.once(Events.ClientReady, async (readyClient) => {
-  console.log('✅ البوت شغال الآن باسم: ' + readyClient.user.tag);
-  try {
-    const rest = new REST({ version: '10' }).setToken(TOKEN);
-    await rest.put(Routes.applicationCommands(readyClient.user.id), { body: commands });
-    console.log('✅ تم تسجيل الأوامر بنجاح.');
-  } catch (err) {
-    console.error('❌ فشل تسجيل الأوامر:', err.message);
-  }
-});
-
-client.on(Events.InteractionCreate, async (interaction) => {
-  if (!interaction.isChatInputCommand()) return;
-  try {
-${handlers.join('\n')}
-  } catch (err) {
-    console.error('❌ خطأ أثناء تنفيذ الأمر:', err);
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content: '❌ حدث خطأ أثناء تنفيذ الأمر.', ephemeral: true }).catch(() => {});
-    } else {
-      await interaction.reply({ content: '❌ حدث خطأ أثناء تنفيذ الأمر.', ephemeral: true }).catch(() => {});
-    }
-  }
-});
-${welcomeBlock}
-
-client.login(TOKEN);
-`;
-
-  const generatedPackageJson = JSON.stringify(
+  const packageJson = JSON.stringify(
     {
-      name: safeName.toLowerCase().replace(/[^a-z0-9-_]/g, '-') || 'discord-bot',
+      name: cleanName.toLowerCase().replace(/[^a-z0-9-_]/g, '-') || 'discord-bot',
       version: '1.0.0',
       main: 'index.js',
-      scripts: {
-        start: 'node index.js'
-      },
-      dependencies: {
-        'discord.js': '^14.16.3',
-        dotenv: '^16.4.5'
-      }
+      scripts: { start: 'node index.js' },
+      dependencies: { 'discord.js': '^14.16.3', dotenv: '^16.4.5' }
     },
     null,
     2
   );
 
-  const generatedEnvExample =
-    'DISCORD_TOKEN=ضع_توكن_البوت_هنا\nWELCOME_CHANNEL_ID=ضع_ايدي_روم_الترحيب_هنا\n';
-
-  return { generatedIndexJs, generatedPackageJson, generatedEnvExample };
+  const envExample = 'DISCORD_TOKEN=\nWELCOME_CHANNEL_ID=\n';
+  return { indexJs, packageJson, envExample };
 }
 
 const commands = [
-  new SlashCommandBuilder()
-    .setName('clear')
-    .setDescription('مسح عدد من الرسائل من الروم الحالي')
-    .addIntegerOption((opt) =>
-      opt.setName('amount').setDescription('عدد الرسائل (من 1 إلى 100)').setMinValue(1).setMaxValue(100).setRequired(true)
-    )
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
-
-  new SlashCommandBuilder()
-    .setName('lock')
-    .setDescription('قفل الروم الحالي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
-
-  new SlashCommandBuilder()
-    .setName('unlock')
-    .setDescription('فتح الروم الحالي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
-
-  new SlashCommandBuilder()
-    .setName('timeout')
-    .setDescription('إعطاء تايم أوت لعضو لمدة محددة')
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو المراد إعطاؤه تايم أوت').setRequired(true))
-    .addIntegerOption((opt) => opt.setName('minutes').setDescription('المدة بالدقائق (من 1 إلى 40320)').setMinValue(1).setMaxValue(40320).setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب (اختياري)').setRequired(false))
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
-
-  new SlashCommandBuilder()
-    .setName('kick')
-    .setDescription('طرد عضو من السيرفر')
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو المراد طرده').setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب (اختياري)').setRequired(false))
-    .setDefaultMemberPermissions(PermissionFlagsBits.KickMembers),
-
-  new SlashCommandBuilder()
-    .setName('ban')
-    .setDescription('حظر عضو من السيرفر')
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو المراد حظره').setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب (اختياري)').setRequired(false))
-    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
-
+  new SlashCommandBuilder().setName('clear').setDescription('Clear messages').addIntegerOption((o) => o.setName('amount').setDescription('1-100').setMinValue(1).setMaxValue(100).setRequired(true)).setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
+  new SlashCommandBuilder().setName('lock').setDescription('Lock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+  new SlashCommandBuilder().setName('unlock').setDescription('Unlock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+  new SlashCommandBuilder().setName('timeout').setDescription('Timeout member').addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)).addIntegerOption((o) => o.setName('minutes').setDescription('1-40320').setMinValue(1).setMaxValue(40320).setRequired(true)).addStringOption((o) => o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
+  new SlashCommandBuilder().setName('kick').setDescription('Kick member').addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o) => o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.KickMembers),
+  new SlashCommandBuilder().setName('ban').setDescription('Ban member').addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o) => o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
   new SlashCommandBuilder()
     .setName('makebot')
-    .setDescription('توليد ملفات بوت ديسكورد جاهزة داخل الشات في ثوانٍ')
-    .addStringOption((opt) =>
-      opt.setName('name').setDescription('اسم البوت الجديد').setRequired(true)
+    .setDescription('Generate bot files')
+    .addStringOption((o) => o.setName('name').setDescription('Bot name').setRequired(true))
+    .addStringOption((o) =>
+      o.setName('features').setDescription('Features').setRequired(true).addChoices(
+        { name: 'Moderation + Welcome', value: 'both' },
+        { name: 'Moderation Only', value: 'mod' },
+        { name: 'Welcome Only', value: 'welcome' }
+      )
     )
-    .addStringOption((opt) =>
-      opt
-        .setName('features')
-        .setDescription('اختر المزايا المطلوبة للبوت الجديد')
-        .setRequired(true)
-        .addChoices(
-          { name: 'إدارة كاملة + ترحيب', value: 'mod_welcome' },
-          { name: 'إدارة كاملة فقط', value: 'mod_only' },
-          { name: 'ترحيب فقط', value: 'welcome_only' }
-        )
-    )
-].map((cmd) => cmd.toJSON());
+].map((c) => c.toJSON());
 
 client.once(Events.ClientReady, async (readyClient) => {
-  console.log('✅ البوت شغال الآن باسم: ' + readyClient.user.tag);
+  console.log('Bot ready:', readyClient.user.tag);
   try {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
     await rest.put(Routes.applicationCommands(readyClient.user.id), { body: commands });
-    console.log('✅ تم تسجيل الأوامر بنجاح.');
+    console.log('Slash commands registered.');
   } catch (err) {
-    console.error('❌ فشل تسجيل الأوامر:', err.message);
+    console.error('Register error:', err.message);
   }
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
-
   try {
     if (interaction.commandName === 'makebot') {
-      const botName = interaction.options.getString('name', true);
+      const name = interaction.options.getString('name', true);
       const features = interaction.options.getString('features', true);
-
-      const includeModeration = features === 'mod_welcome' || features === 'mod_only';
-      const includeWelcome = features === 'mod_welcome' || features === 'welcome_only';
-
-      const { generatedIndexJs, generatedPackageJson, generatedEnvExample } = buildGeneratedBotFiles(
-        botName,
-        includeModeration,
-        includeWelcome
-      );
-
-      const files = [
-        new AttachmentBuilder(Buffer.from(generatedIndexJs, 'utf8'), { name: 'index.js' }),
-        new AttachmentBuilder(Buffer.from(generatedPackageJson, 'utf8'), { name: 'package.json' }),
-        new AttachmentBuilder(Buffer.from(generatedEnvExample, 'utf8'), { name: '.env.example' })
-      ];
+      const modEnabled = features === 'both' || features === 'mod';
+      const welcomeEnabled = features === 'both' || features === 'welcome';
+      const { indexJs, packageJson, envExample } = generateBotPackage(name, modEnabled, welcomeEnabled);
 
       await interaction.reply({
-        content: '⚡ تم توليد ملفات البوت ' + botName + ' بنجاح! حمّل الملفات الثلاثة (index.js و package.json و .env.example).',
-        files
+        content: 'Generated files for ' + name,
+        files: [
+          new AttachmentBuilder(Buffer.from(indexJs, 'utf8'), { name: 'index.js' }),
+          new AttachmentBuilder(Buffer.from(packageJson, 'utf8'), { name: 'package.json' }),
+          new AttachmentBuilder(Buffer.from(envExample, 'utf8'), { name: '.env.example' })
+        ]
       });
       return;
     }
 
     if (interaction.commandName === 'clear') {
       const amount = interaction.options.getInteger('amount', true);
-      if (!interaction.channel || !interaction.channel.isTextBased() || !('bulkDelete' in interaction.channel)) {
-        await interaction.reply({ content: 'لا يمكن مسح الرسائل في هذا الروم.', ephemeral: true });
-        return;
-      }
+      if (!interaction.channel || !('bulkDelete' in interaction.channel)) return interaction.reply({ content: 'Cannot clear here.', ephemeral: true });
       const deleted = await interaction.channel.bulkDelete(amount, true);
-      await interaction.reply({ content: '🧹 تم مسح ' + deleted.size + ' رسالة بنجاح.', ephemeral: true });
-      return;
+      return interaction.reply({ content: 'Cleared ' + deleted.size + ' messages.', ephemeral: true });
     }
 
     if (interaction.commandName === 'lock') {
-      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) {
-        await interaction.reply({ content: 'لا يمكن قفل هذا الروم.', ephemeral: true });
-        return;
-      }
+      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) return interaction.reply({ content: 'Cannot lock here.', ephemeral: true });
       await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: false });
-      await interaction.reply('🔒 تم قفل الروم بنجاح.');
-      return;
+      return interaction.reply('Channel locked.');
     }
 
     if (interaction.commandName === 'unlock') {
-      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) {
-        await interaction.reply({ content: 'لا يمكن فتح هذا الروم.', ephemeral: true });
-        return;
-      }
+      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) return interaction.reply({ content: 'Cannot unlock here.', ephemeral: true });
       await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: null });
-      await interaction.reply('🔓 تم فتح الروم بنجاح.');
-      return;
+      return interaction.reply('Channel unlocked.');
     }
 
     if (interaction.commandName === 'timeout') {
-      if (!interaction.guild) {
-        await interaction.reply({ content: 'هذا الأمر يعمل داخل السيرفرات فقط.', ephemeral: true });
-        return;
-      }
+      if (!interaction.guild) return;
       const targetUser = interaction.options.getUser('user', true);
       const minutes = interaction.options.getInteger('minutes', true);
-      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
-
+      const reason = interaction.options.getString('reason') || 'No reason';
       const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (!member) {
-        await interaction.reply({ content: 'لم أتمكن من العثور على هذا العضو في السيرفر.', ephemeral: true });
-        return;
-      }
-      if (!member.moderatable) {
-        await interaction.reply({
-          content: 'لا أملك صلاحية إعطاء تايم أوت لهذا العضو (تحقق من ترتيب رتبة البوت وصلاحية Moderate Members).',
-          ephemeral: true
-        });
-        return;
-      }
-
+      if (!member || !member.moderatable) return interaction.reply({ content: 'Cannot timeout member.', ephemeral: true });
       await member.timeout(minutes * 60 * 1000, reason);
-      await interaction.reply('⏳ تم إعطاء ' + targetUser.tag + ' تايم أوت لمدة ' + minutes + ' دقيقة.\n📝 السبب: ' + reason);
-      return;
+      return interaction.reply('Timed out ' + targetUser.tag + ' for ' + minutes + 'm. Reason: ' + reason);
     }
 
     if (interaction.commandName === 'kick') {
-      if (!interaction.guild) {
-        await interaction.reply({ content: 'هذا الأمر يعمل داخل السيرفرات فقط.', ephemeral: true });
-        return;
-      }
+      if (!interaction.guild) return;
       const targetUser = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
-
+      const reason = interaction.options.getString('reason') || 'No reason';
       const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (!member) {
-        await interaction.reply({ content: 'لم أتمكن من العثور على هذا العضو في السيرفر.', ephemeral: true });
-        return;
-      }
-      if (!member.kickable) {
-        await interaction.reply({
-          content: 'لا أملك صلاحية طرد هذا العضو (تحقق من ترتيب رتبة البوت وصلاحية Kick Members).',
-          ephemeral: true
-        });
-        return;
-      }
-
+      if (!member || !member.kickable) return interaction.reply({ content: 'Cannot kick member.', ephemeral: true });
       await member.kick(reason);
-      await interaction.reply('👢 تم طرد ' + targetUser.tag + ' من السيرفر.\n📝 السبب: ' + reason);
-      return;
+      return interaction.reply('Kicked ' + targetUser.tag + '. Reason: ' + reason);
     }
 
     if (interaction.commandName === 'ban') {
-      if (!interaction.guild) {
-        await interaction.reply({ content: 'هذا الأمر يعمل داخل السيرفرات فقط.', ephemeral: true });
-        return;
-      }
+      if (!interaction.guild) return;
       const targetUser = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
-
+      const reason = interaction.options.getString('reason') || 'No reason';
       const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (member && !member.bannable) {
-        await interaction.reply({
-          content: 'لا أ
-            tMinValue(1).setMaxValue(40320).setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب (اختياري)').setRequired(false))
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
-
-  new SlashCommandBuilder()
-    .setName('kick')
-    .setDescription('طرد عضو من السيرفر')
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو المراد طرده').setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب (اختياري)').setRequired(false))
-    .setDefaultMemberPermissions(PermissionFlagsBits.KickMembers),
-
-  new SlashCommandBuilder()
-    .setName('ban')
-    .setDescription('حظر عضو من السيرفر')
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو المراد حظره').setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب (اختياري)').setRequired(false))
-    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
-
-  new SlashCommandBuilder()
-    .setName('makebot')
-    .setDescription('توليد ملفات بوت ديسكورد جاهزة داخل الشات في ثوانٍ')
-    .addStringOption((opt) =>
-      opt.setName('name').setDescription('اسم البوت الجديد').setRequired(true)
-    )
-    .addStringOption((opt) =>
-      opt
-        .setName('features')
-        .setDescription('اختر المزايا المطلوبة للبوت الجديد')
-        .setRequired(true)
-        .addChoices(
-          { name: 'إدارة كاملة + ترحيب', value: 'mod_welcome' },
-          { name: 'إدارة كاملة فقط', value: 'mod_only' },
-          { name: 'ترحيب فقط', value: 'welcome_only' }
-        )
-    )
-].map((cmd) => cmd.toJSON());
-
-client.once(Events.ClientReady, async (readyClient) => {
-  console.log(`✅ البوت شغال الآن باسم: ${readyClient.user.tag}`);
-  try {
-    const rest = new REST({ version: '10' }).setToken(TOKEN);
-    await rest.put(Routes.applicationCommands(readyClient.user.id), { body: commands });
-    console.log('✅ تم تسجيل الأوامر بنجاح.');
-  } catch (err) {
-    console.error('❌ فشل تسجيل الأوامر:', err.message);
-  }
-});
-
-client.on(Events.InteractionCreate, async (interaction) => {
-  if (!interaction.isChatInputCommand()) return;
-
-  try {
-    if (interaction.commandName === 'makebot') {
-      const botName = interaction.options.getString('name', true);
-      const features = interaction.options.getString('features', true);
-
-      const includeModeration = features === 'mod_welcome' || features === 'mod_only';
-      const includeWelcome = features === 'mod_welcome' || features === 'welcome_only';
-
-      const { generatedIndexJs, generatedPackageJson, generatedEnvExample } = buildGeneratedBotFiles(
-        botName,
-        includeModeration,
-        includeWelcome
-      );
-
-      const files = [
-        new AttachmentBuilder(Buffer.from(generatedIndexJs, 'utf8'), { name: 'index.js' }),
-        new AttachmentBuilder(Buffer.from(generatedPackageJson, 'utf8'), { name: 'package.json' }),
-        new AttachmentBuilder(Buffer.from(generatedEnvExample, 'utf8'), { name: '.env.example' })
-      ];
-
-      await interaction.reply({
-        content: `⚡ تم توليد ملفات البوت **${botName}** بنجاح! حمّل الملفات الثلاثة مباشرة (`index.js`، `package.json`، `.env.example`) وارفعها على مشروعك.`,
-        files
-      });
-      return;
-    }
-
-    if (interaction.commandName === 'clear') {
-      const amount = interaction.options.getInteger('amount', true);
-      if (!interaction.channel || !interaction.channel.isTextBased() || !('bulkDelete' in interaction.channel)) {
-        await interaction.reply({ content: 'لا يمكن مسح الرسائل في هذا الروم.', ephemeral: true });
-        return;
-      }
-      const deleted = await interaction.channel.bulkDelete(amount, true);
-      await interaction.reply({ content: `🧹 تم مسح **${deleted.size}** رسالة بنجاح.`, ephemeral: true });
-      return;
-    }
-
-    if (interaction.commandName === 'lock') {
-      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) {
-        await interaction.reply({ content: 'لا يمكن قفل هذا الروم.', ephemeral: true });
-        return;
-      }
-      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: false });
-      await interaction.reply('🔒 تم قفل الروم بنجاح.');
-      return;
-    }
-
-    if (interaction.commandName === 'unlock') {
-      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) {
-        await interaction.reply({ content: 'لا يمكن فتح هذا الروم.', ephemeral: true });
-        return;
-      }
-      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: null });
-      await interaction.reply('🔓 تم فتح الروم بنجاح.');
-      return;
-    }
-
-    if (interaction.commandName === 'timeout') {
-      if (!interaction.guild) {
-        await interaction.reply({ content: 'هذا الأمر يعمل داخل السيرفرات فقط.', ephemeral: true });
-        return;
-      }
-      const targetUser = interaction.options.getUser('user', true);
-      const minutes = interaction.options.getInteger('minutes', true);
-      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
-
-      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (!member) {
-        await interaction.reply({ content: 'لم أتمكن من العثور على هذا العضو في السيرفر.', ephemeral: true });
-        return;
-      }
-      if (!member.moderatable) {
-        await interaction.reply({
-          content: 'لا أملك صلاحية إعطاء تايم أوت لهذا العضو (تحقق من ترتيب رتبة البوت وصلاحية Moderate Members).',
-          ephemeral: true
-        });
-        return;
-      }
-
-      await member.timeout(minutes * 60 * 1000, reason);
-      await interaction.reply(`⏳ تم إعطاء **${targetUser.tag}** تايم أوت لمدة **${minutes}** دقيقة.\n📝 السبب: **${reason}**`);
-      return;
-    }
-
-    if (interaction.commandName === 'kick') {
-      if (!interaction.guild) {
-        await interaction.reply({ content: 'هذا الأمر يعمل داخل السيرفرات فقط.', ephemeral: true });
-        return;
-      }
-      const targetUser = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
-
-      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (!member) {
-        await interaction.reply({ content: 'لم أتمكن من العثور على هذا العضو في السيرفر.', ephemeral: true });
-        return;
-      }
-      if (!member.kickable) {
-        await interaction.reply({
-          content: 'لا أملك صلاحية طرد هذا العضو (تحقق من ترتيب رتبة البوت وصلاحية Kick Members).',
-          ephemeral: true
-        });
-        return;
-      }
-
-      await member.kick(reason);
-      await interaction.reply(`👢 تم طرد **${targetUser.tag}** من السيرفر.\n📝 السبب: **${reason}**`);
-      return;
-    }
-
-    if (interaction.commandName === 'ban') {
-      if (!interaction.guild) {
-        await interaction.reply({ content: 'هذا الأمر يعمل داخل السيرفرات فقط.', ephemeral: true });
-        return;
-      }
-      const targetUser = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
-
-      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (member && !member.bannable) {
-        await interaction.reply({
-          content: 'لا أملك صلاحية حظر هذا العضو (تحقق من ترتيب رتبة البوت وصلاحية Ban Members).',
-          ephemeral: true
-        });
-        return;
-      }
-
+      if (member && !member.bannable) return interaction.reply({ content: 'Cannot ban member.', ephemeral: true });
       await interaction.guild.members.ban(targetUser.id, { reason });
-      await interaction.reply(`🔨 تم حظر **${targetUser.tag}** من السيرفر.\n📝 السبب: **${reason}**`);
+      return interaction.reply('Banned ' + targetUser.tag + '. Reason: ' + reason);
     }
   } catch (err) {
-    console.error('❌ خطأ أثناء تنفيذ الأمر:', err);
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content: '❌ حدث خطأ أثناء تنفيذ الأمر.', ephemeral: true }).catch(() => {});
-    } else {
-      await interaction.reply({ content: '❌ حدث خطأ أثناء تنفيذ الأمر.', ephemeral: true }).catch(() => {});
+    console.error(err);
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({ content: 'Error executing command.', ephemeral: true }).catch(() => {});
     }
   }
 });
@@ -640,14 +254,11 @@ client.on(Events.GuildMemberAdd, async (member) => {
   if (!WELCOME_CHANNEL_ID) return;
   const channel = member.guild.channels.cache.get(WELCOME_CHANNEL_ID);
   if (!channel || !channel.isTextBased()) return;
-
   const embed = new EmbedBuilder()
     .setColor(0x5865f2)
-    .setTitle('أهلاً بك في السيرفر 👋')
-    .setDescription(`مرحباً **${member.user.username}**، نورت السيرفر!`)
-    .setThumbnail(member.user.displayAvatarURL())
-    .setTimestamp();
-
+    .setTitle('Welcome')
+    .setDescription('Welcome ' + member.user.username + '!')
+    .setThumbnail(member.user.displayAvatarURL());
   await channel.send({ embeds: [embed] });
 });
 
