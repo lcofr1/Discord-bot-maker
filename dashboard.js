@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const {
   ChannelType,
@@ -7,19 +9,23 @@ const {
   ButtonStyle,
 } = require('discord.js');
 
-const esc = (s) =>
-  String(s || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-
 function pushLog(state, text) {
   if (!state || typeof state !== 'object') return;
   if (!Array.isArray(state.modLogs)) state.modLogs = [];
   const t = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   state.modLogs.unshift('[' + t + '] ' + text);
   if (state.modLogs.length > 30) state.modLogs.pop();
+}
+
+function resolveIndexHtml() {
+  const candidates = [
+    path.join(__dirname, 'index.html'),
+    path.join(__dirname, 'public', 'index.html'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
 }
 
 function registerDashboard(client, state = {}) {
@@ -31,6 +37,14 @@ function registerDashboard(client, state = {}) {
   state.modLogs = Array.isArray(state.modLogs) ? state.modLogs : [];
 
   app.use(express.json());
+
+  app.get('/', (req, res) => {
+    const htmlPath = resolveIndexHtml();
+    if (!htmlPath) {
+      return res.status(404).type('text/plain').send('لم يتم العثور على ملف index.html');
+    }
+    res.sendFile(htmlPath);
+  });
 
   app.get('/api/state', (req, res) => {
     const guild = client.guilds.cache.first();
@@ -262,120 +276,7 @@ function registerDashboard(client, state = {}) {
     }
   });
 
-  app.get('/', (req, res) => {
-    const guild = client.guilds.cache.first();
-    const statusText = client.user ? 'متصل (' + esc(client.user.tag) + ')' : 'جاري التشغيل...';
+  app.listen(PORT, '0.0.0.0', () => console.log('Dashboard listening on ' + PORT));
+}
 
-    const textChList = guild
-      ? guild.channels.cache
-          .filter((c) => c.type === ChannelType.GuildText)
-          .map((c) => ({ id: c.id, name: c.name }))
-      : [];
-
-    const voiceChList = guild
-      ? guild.channels.cache
-          .filter((c) => c.type === ChannelType.GuildVoice)
-          .map((c) => ({ id: c.id, name: c.name }))
-      : [];
-
-    const roleList = guild
-      ? guild.roles.cache
-          .filter((r) => !r.managed && r.id !== guild.id)
-          .map((r) => ({ id: r.id, name: r.name }))
-      : [];
-
-    const avgRating =
-      state.ratings.length > 0
-        ? (state.ratings.reduce((acc, item) => acc + Number(item.stars || 0), 0) / state.ratings.length).toFixed(1)
-        : '0.0';
-
-    const ticketChOpts =
-      '<option value="">الروم الحالي عند استخدام الأمر</option>' +
-      textChList
-        .map((c) => '<option value="' + esc(c.id) + '" ' + (c.id === state.cfg.channelId ? 'selected' : '') + '>#' + esc(c.name) + '</option>')
-        .join('');
-
-    const welcomeChOpts =
-      '<option value="">تلقائي (روم النظام أو أول روم كتابي)</option>' +
-      textChList
-        .map((c) => '<option value="' + esc(c.id) + '" ' + (c.id === state.cfg.welcomeChannelId ? 'selected' : '') + '>#' + esc(c.name) + '</option>')
-        .join('');
-
-    const sendChOpts = textChList
-      .map((c) => '<option value="' + esc(c.id) + '">#' + esc(c.name) + '</option>')
-      .join('');
-
-    const voiceOpts =
-      '<option value="">اختر روم صوتي...</option>' +
-      voiceChList.map((c) => '<option value="' + esc(c.id) + '">🔊 ' + esc(c.name) + '</option>').join('');
-
-    const rateChOpts =
-      '<option value="">حفظ داخل لوحة التحكم فقط</option>' +
-      textChList.map((c) => '<option value="' + esc(c.id) + '">#' + esc(c.name) + '</option>').join('');
-
-    const roleOpts =
-      '<option value="">بدون منشن رتبة</option>' +
-      roleList
-        .map((r) => '<option value="' + esc(r.id) + '" ' + (r.id === state.cfg.roleId ? 'selected' : '') + '>@' + esc(r.name) + '</option>')
-        .join('');
-
-    const ratingsHtml =
-      state.ratings.length === 0
-        ? '<div class="empty">لا توجد تقييمات حتى الآن.</div>'
-        : state.ratings
-            .map(
-              (r) =>
-                '<div class="item"><div class="item-top"><b>' +
-                '⭐'.repeat(Number(r.stars) || 1) +
-                ' (' +
-                esc(r.stars) +
-                '/5)</b><span>' +
-                esc(r.time) +
-                '</span></div><p>' +
-                esc(r.comment) +
-                '</p><small>بواسطة: ' +
-                esc(r.by) +
-                '</small></div>'
-            )
-            .join('');
-
-    const logsHtml =
-      state.modLogs.length === 0
-        ? '<div class="empty">لا توجد سجلات إدارية حتى الآن.</div>'
-        : state.modLogs.map((l) => '<div class="log-row">' + esc(l) + '</div>').join('');
-
-    const html = `<!DOCTYPE html>
-<html lang="ar" dir="rtl">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1.0" />
-<title>لوحة التحكم المتطورة</title>
-<style>
-:root{--bg:#070b14;--card:#0f172a;--border:#1e293b;--text:#f8fafc;--muted:#94a3b8;--accent:#3b82f6;--accent-hover:#2563eb;--danger:#dc2626;--warn:#d97706}
-*{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:radial-gradient(circle at top right,#111c36 0%,var(--bg) 55%);color:var(--text);min-height:100vh}
-.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:rgba(15,23,42,0.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
-.top-right{display:flex;align-items:center;gap:12px}
-.dots-btn{width:42px;height:42px;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:22px;cursor:pointer;display:flex;align-items:center;justify-content:center}
-.dots-btn:hover{background:var(--accent);border-color:var(--accent)}
-.title{margin:0;font-size:16px;font-weight:800}
-.sub{font-size:12px;color:var(--muted)}
-.top-actions{display:flex;align-items:center;gap:8px}
-.pill{background:rgba(59,130,246,0.14);color:#93c5fd;border:1px solid rgba(59,130,246,0.35);padding:6px 11px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
-.refresh-btn{background:#1e293b;color:#e2e8f0;border:1px solid #334155;padding:7px 11px;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer}
-.backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:40}
-.backdrop.open{display:block}
-.sidebar{position:fixed;top:0;right:-290px;width:280px;height:100%;background:var(--card);border-left:1px solid var(--border);z-index:50;padding:18px 14px;transition:right .22s ease;display:flex;flex-direction:column;gap:8px}
-.sidebar.open{right:0}
-.side-head{display:flex;align-items:center;justify-content:space-between;padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:6px}
-.close-btn{background:#1e293b;color:#cbd5e1;border:0;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700}
-.nav-btn{width:100%;padding:12px 14px;border-radius:11px;border:1px solid transparent;background:transparent;color:#cbd5e1;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:space-between}
-.nav-btn:hover{background:#1e293b;color:#fff}
-.nav-btn.active{background:var(--accent);color:#fff;border-color:#60a5fa}
-.container{max-width:880px;margin:0 auto;padding:16px}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
-@media(max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}}
-.stat{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px;text-align:center}
-.stat span{font-size:12px;color:var(--muted);display:block}
-.stat b{font-size:18px
-
+module.exports = { registerDashboard };
