@@ -23,7 +23,11 @@ if (!TOKEN) {
 }
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildVoiceStates,
+  ],
 });
 
 const cfg = {
@@ -36,64 +40,130 @@ const cfg = {
 
 const commands = [
   {
-    name: 'ban',
-    description: 'Ban member',
-    default_member_permissions: String(PermissionFlagsBits.BanMembers),
+    name: 'move',
+    description: 'سحب عضو إلى روم صوتي',
+    default_member_permissions: String(PermissionFlagsBits.MoveMembers),
     options: [
-      { name: 'user', description: 'User', type: 6, required: true },
-      { name: 'reason', description: 'Reason', type: 3, required: false },
-    ],
-  },
-  {
-    name: 'kick',
-    description: 'Kick member',
-    default_member_permissions: String(PermissionFlagsBits.KickMembers),
-    options: [
-      { name: 'user', description: 'User', type: 6, required: true },
-      { name: 'reason', description: 'Reason', type: 3, required: false },
+      { name: 'user', description: 'العضو المراد سحبه', type: 6, required: true },
+      {
+        name: 'channel',
+        description: 'الروم الصوتي',
+        type: 7,
+        channel_types: [ChannelType.GuildVoice],
+        required: true,
+      },
     ],
   },
   {
     name: 'timeout',
-    description: 'Timeout member',
+    description: 'إعطاء تايم أوت لعضو',
     default_member_permissions: String(PermissionFlagsBits.ModerateMembers),
     options: [
-      { name: 'user', description: 'User', type: 6, required: true },
-      { name: 'minutes', description: 'Minutes', type: 4, min_value: 1, max_value: 40320, required: true },
-      { name: 'reason', description: 'Reason', type: 3, required: false },
+      { name: 'user', description: 'العضو', type: 6, required: true },
+      { name: 'minutes', description: 'المدة بالدقائق (1 - 40320)', type: 4, min_value: 1, max_value: 40320, required: true },
+      { name: 'reason', description: 'السبب', type: 3, required: false },
+    ],
+  },
+  {
+    name: 'untimeout',
+    description: 'إلغاء التايم أوت عن عضو',
+    default_member_permissions: String(PermissionFlagsBits.ModerateMembers),
+    options: [
+      { name: 'user', description: 'العضو', type: 6, required: true },
+      { name: 'reason', description: 'السبب', type: 3, required: false },
+    ],
+  },
+  {
+    name: 'lock',
+    description: 'قفل روم كتابي',
+    default_member_permissions: String(PermissionFlagsBits.ManageChannels),
+    options: [
+      {
+        name: 'channel',
+        description: 'الروم الكتابي (اختياري)',
+        type: 7,
+        channel_types: [ChannelType.GuildText],
+        required: false,
+      },
+      { name: 'role', description: 'رتبة محددة للقفل (اختياري)', type: 8, required: false },
+    ],
+  },
+  {
+    name: 'unlock',
+    description: 'إلغاء قفل روم كتابي',
+    default_member_permissions: String(PermissionFlagsBits.ManageChannels),
+    options: [
+      {
+        name: 'channel',
+        description: 'الروم الكتابي (اختياري)',
+        type: 7,
+        channel_types: [ChannelType.GuildText],
+        required: false,
+      },
+      { name: 'role', description: 'رتبة محددة لإلغاء القفل (اختياري)', type: 8, required: false },
+    ],
+  },
+  {
+    name: 'ban',
+    description: 'حظر عضو (باند)',
+    default_member_permissions: String(PermissionFlagsBits.BanMembers),
+    options: [
+      { name: 'user', description: 'العضو', type: 6, required: true },
+      { name: 'reason', description: 'السبب', type: 3, required: false },
+    ],
+  },
+  {
+    name: 'kick',
+    description: 'طرد عضو',
+    default_member_permissions: String(PermissionFlagsBits.KickMembers),
+    options: [
+      { name: 'user', description: 'العضو', type: 6, required: true },
+      { name: 'reason', description: 'السبب', type: 3, required: false },
     ],
   },
   {
     name: 'clear',
-    description: 'Clear messages',
+    description: 'حذف عدد من الرسائل (1 - 100)',
     default_member_permissions: String(PermissionFlagsBits.ManageMessages),
     options: [
-      { name: 'amount', description: 'Amount 1-100', type: 4, min_value: 1, max_value: 100, required: true },
+      { name: 'amount', description: 'عدد الرسائل (1 - 100)', type: 4, min_value: 1, max_value: 100, required: true },
     ],
   },
   {
     name: 'ticket',
-    description: 'Send ticket panel',
+    description: 'إرسال لوحة التذاكر',
     default_member_permissions: String(PermissionFlagsBits.ManageChannels),
     options: [
-      { name: 'channel', description: 'Text channel', type: 7, channel_types: [ChannelType.GuildText], required: false },
+      {
+        name: 'channel',
+        description: 'الروم الكتابي',
+        type: 7,
+        channel_types: [ChannelType.GuildText],
+        required: false,
+      },
     ],
   },
   {
     name: 'rate',
-    description: 'Submit a rating from 1 to 5',
+    description: 'إرسال تقييم من 1 إلى 5',
     options: [
-      { name: 'stars', description: 'Rating 1-5', type: 4, min_value: 1, max_value: 5, required: true },
-      { name: 'comment', description: 'Your feedback or comment', type: 3, required: false },
+      { name: 'stars', description: 'التقييم من 1 إلى 5', type: 4, min_value: 1, max_value: 5, required: true },
+      { name: 'comment', description: 'تعليقك', type: 3, required: false },
     ],
   },
   {
     name: 'send',
-    description: 'Send a message to a channel',
+    description: 'إرسال رسالة إلى روم',
     default_member_permissions: String(PermissionFlagsBits.ManageMessages),
     options: [
-      { name: 'message', description: 'Message text to send', type: 3, required: true },
-      { name: 'channel', description: 'Target text channel', type: 7, channel_types: [ChannelType.GuildText], required: false },
+      { name: 'message', description: 'نص الرسالة', type: 3, required: true },
+      {
+        name: 'channel',
+        description: 'الروم المستهدف',
+        type: 7,
+        channel_types: [ChannelType.GuildText],
+        required: false,
+      },
     ],
   },
 ];
@@ -114,39 +184,86 @@ client.on(Events.InteractionCreate, async (i) => {
     if (!i.guild) return;
 
     if (i.isChatInputCommand()) {
-      if (i.commandName === 'ban') {
+      if (i.commandName === 'move') {
         const u = i.options.getUser('user', true);
+        const voiceCh = i.options.getChannel('channel', true);
         const m = await i.guild.members.fetch(u.id).catch(() => null);
-        const reason = i.options.getString('reason') || 'No reason';
-        if (!m || !m.bannable) return i.reply({ content: 'Cannot ban member.', ephemeral: true });
-        await m.ban({ reason });
-        return i.reply({ content: `Banned ${u.tag} (${reason})` });
-      }
-
-      if (i.commandName === 'kick') {
-        const u = i.options.getUser('user', true);
-        const m = await i.guild.members.fetch(u.id).catch(() => null);
-        const reason = i.options.getString('reason') || 'No reason';
-        if (!m || !m.kickable) return i.reply({ content: 'Cannot kick member.', ephemeral: true });
-        await m.kick(reason);
-        return i.reply({ content: `Kicked ${u.tag} (${reason})` });
+        if (!m || !m.voice?.channel) {
+          return i.reply({ content: 'العضو غير موجود في أي روم صوتي.' });
+        }
+        await m.voice.setChannel(voiceCh);
+        return i.reply({ content: `تم سحب ${u.tag} إلى ${voiceCh.toString()}.` });
       }
 
       if (i.commandName === 'timeout') {
         const u = i.options.getUser('user', true);
         const m = await i.guild.members.fetch(u.id).catch(() => null);
         const mins = i.options.getInteger('minutes', true);
-        const reason = i.options.getString('reason') || 'No reason';
-        if (!m || !m.moderatable) return i.reply({ content: 'Cannot timeout member.', ephemeral: true });
+        const reason = i.options.getString('reason') || 'بدون سبب';
+        if (!m || !m.moderatable) {
+          return i.reply({ content: 'لا يمكن إعطاء هذا العضو تايم أوت.' });
+        }
         await m.timeout(mins * 60 * 1000, reason);
-        return i.reply({ content: `Timed out ${u.tag} for ${mins}m (${reason})` });
+        return i.reply({ content: `تم إعطاء ${u.tag} تايم أوت لمدة ${mins} دقيقة (${reason}).` });
+      }
+
+      if (i.commandName === 'untimeout') {
+        const u = i.options.getUser('user', true);
+        const m = await i.guild.members.fetch(u.id).catch(() => null);
+        const reason = i.options.getString('reason') || 'إلغاء التايم أوت';
+        if (!m || !m.moderatable) {
+          return i.reply({ content: 'لا يمكن فك التايم أوت عن هذا العضو.' });
+        }
+        await m.timeout(null, reason);
+        return i.reply({ content: `تم إلغاء التايم أوت عن ${u.tag}.` });
+      }
+
+      if (i.commandName === 'lock' || i.commandName === 'unlock') {
+        const ch = i.options.getChannel('channel') || i.channel;
+        const targetRole = i.options.getRole('role') || i.guild.roles.everyone;
+        if (!ch || ch.type !== ChannelType.GuildText || !ch.permissionOverwrites) {
+          return i.reply({ content: 'الروم غير صالح للقفل أو الفتح.' });
+        }
+        const isLock = i.commandName === 'lock';
+        await ch.permissionOverwrites.edit(targetRole, {
+          SendMessages: isLock ? false : null,
+        });
+        return i.reply({
+          content: isLock
+            ? `تم قفل ${ch.toString()} على ${targetRole.toString()}.`
+            : `تم إلغاء قفل ${ch.toString()} عن ${targetRole.toString()}.`,
+        });
+      }
+
+      if (i.commandName === 'ban') {
+        const u = i.options.getUser('user', true);
+        const m = await i.guild.members.fetch(u.id).catch(() => null);
+        const reason = i.options.getString('reason') || 'بدون سبب';
+        if (!m || !m.bannable) {
+          return i.reply({ content: 'لا يمكن حظر هذا العضو.' });
+        }
+        await m.ban({ reason });
+        return i.reply({ content: `تم حظر ${u.tag} (${reason}).` });
+      }
+
+      if (i.commandName === 'kick') {
+        const u = i.options.getUser('user', true);
+        const m = await i.guild.members.fetch(u.id).catch(() => null);
+        const reason = i.options.getString('reason') || 'بدون سبب';
+        if (!m || !m.kickable) {
+          return i.reply({ content: 'لا يمكن طرد هذا العضو.' });
+        }
+        await m.kick(reason);
+        return i.reply({ content: `تم طرد ${u.tag} (${reason}).` });
       }
 
       if (i.commandName === 'clear') {
         const amt = i.options.getInteger('amount', true);
-        if (!i.channel || !i.channel.bulkDelete) return i.reply({ content: 'Cannot clear here.', ephemeral: true });
+        if (!i.channel || !i.channel.bulkDelete) {
+          return i.reply({ content: 'لا يمكن حذف الرسائل هنا.' });
+        }
         const del = await i.channel.bulkDelete(amt, true);
-        return i.reply({ content: `Deleted ${del.size} messages.`, ephemeral: true });
+        return i.reply({ content: `تم حذف ${del.size} رسالة.` });
       }
 
       if (i.commandName === 'ticket') {
@@ -154,21 +271,21 @@ client.on(Events.InteractionCreate, async (i) => {
           i.options.getChannel('channel') ||
           (cfg.channelId ? await i.guild.channels.fetch(cfg.channelId).catch(() => null) : null) ||
           i.channel;
-        if (!ch || !ch.isTextBased()) return i.reply({ content: 'Invalid channel.', ephemeral: true });
+        if (!ch || !ch.isTextBased()) return i.reply({ content: 'Invalid channel.' });
 
         const emb = new EmbedBuilder().setTitle(cfg.title).setDescription(cfg.desc).setColor(0x5865f2);
         const row = new ActionRowBuilder().addComponents(
           new ButtonBuilder().setCustomId('open_ticket').setLabel('Open Ticket').setStyle(ButtonStyle.Primary)
         );
         await ch.send({ embeds: [emb], components: [row] });
-        return i.reply({ content: `Panel sent in ${ch.toString()}`, ephemeral: true });
+        return i.reply({ content: `تم إرسال لوحة التذاكر في ${ch.toString()}.` });
       }
     }
 
     if (i.isButton()) {
       if (i.customId === 'open_ticket') {
         const old = i.guild.channels.cache.find((c) => c.name === `ticket-${i.user.id}`);
-        if (old) return i.reply({ content: `Ticket already open: ${old.toString()}`, ephemeral: true });
+        if (old) return i.reply({ content: `لديك تذكرة مفتوحة بالفعل: ${old.toString()}` });
 
         const overwrites = [
           { id: i.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
@@ -209,23 +326,26 @@ client.on(Events.InteractionCreate, async (i) => {
           allowedMentions: { users: [i.user.id], roles: cfg.roleId ? [cfg.roleId] : [] },
         });
 
-        return i.reply({ content: `Ticket opened: ${tch.toString()}`, ephemeral: true });
+        return i.reply({ content: `تم فتح التذكرة: ${tch.toString()}` });
       }
 
       if (i.customId === 'close_ticket') {
-        await i.reply({ content: 'Closing ticket...', ephemeral: true });
+        await i.reply({ content: 'جاري إغلاق التذكرة...' });
         setTimeout(() => i.channel.delete().catch(() => {}), 1500);
       }
     }
   } catch (err) {
     console.error('Interaction error:', err);
-    const payload = { content: 'Error occurred.', ephemeral: true };
+    const payload = { content: 'حدث خطأ أثناء تنفيذ الأمر.' };
     if (i.replied || i.deferred) return i.followUp(payload).catch(() => {});
     return i.reply(payload).catch(() => {});
   }
 });
 
+const ratings = [];
+const modLogs = [];
+
 registerRateAndSend(client);
-registerDashboard(client, { cfg });
+registerDashboard(client, { cfg, ratings, modLogs });
 
 client.login(TOKEN);
