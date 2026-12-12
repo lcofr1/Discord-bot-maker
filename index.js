@@ -27,6 +27,7 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildMembers,
   ],
 });
 
@@ -36,6 +37,8 @@ const cfg = {
   title: 'Tickets',
   desc: 'Click the button to open a ticket.',
   welcome: 'Welcome {user}, write your issue here.',
+  welcomeChannelId: '', // اختياري: ضع ID روم الترحيب هنا أو اتركه فارغاً لاستخدام أول روم كتابي
+  welcomeMsg: 'أهلاً بك {user} في **{server}**! أنت العضو رقم **{count}**.',
 };
 
 const commands = [
@@ -176,6 +179,37 @@ client.once(Events.ClientReady, async (c) => {
     console.log('Commands registered');
   } catch (err) {
     console.error('Register error:', err);
+  }
+});
+
+client.on(Events.GuildMemberAdd, async (member) => {
+  try {
+    const guild = member.guild;
+    const ch =
+      (cfg.welcomeChannelId ? await guild.channels.fetch(cfg.welcomeChannelId).catch(() => null) : null) ||
+      guild.systemChannel ||
+      guild.channels.cache.find((c) => c.type === ChannelType.GuildText);
+
+    if (!ch || !ch.isTextBased()) return;
+
+    const text = cfg.welcomeMsg
+      .replaceAll('{user}', member.toString())
+      .replaceAll('{server}', guild.name)
+      .replaceAll('{count}', String(guild.memberCount || ''));
+
+    const emb = new EmbedBuilder()
+      .setTitle('عضو جديد انضم للسيرفر')
+      .setDescription(text)
+      .setColor(0x3b82f6)
+      .setThumbnail(member.user.displayAvatarURL());
+
+    await ch.send({
+      content: member.toString(),
+      embeds: [emb],
+      allowedMentions: { users: [member.id] },
+    });
+  } catch (err) {
+    console.error('Welcome error:', err);
   }
 });
 
