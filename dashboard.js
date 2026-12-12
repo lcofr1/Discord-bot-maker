@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 const {
   ChannelType,
@@ -8,6 +9,46 @@ const {
   ButtonBuilder,
   ButtonStyle,
 } = require('discord.js');
+
+const sessions = new Map();
+
+function parseCookies(req) {
+  const header = req.headers.cookie || '';
+  const out = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > -1) {
+      out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return out;
+}
+
+function getSession(req, secret) {
+  const cookies = parseCookies(req);
+  const token = cookies.dash_sid;
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [sid, sig] = parts;
+  const expected = crypto.createHmac('sha256', secret).update(sid).digest('hex');
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  const sess = sessions.get(sid);
+  if (!sess || Date.now() > sess.expiresAt) {
+    sessions.delete(sid);
+    return null;
+  }
+  return sess;
+}
+
+function setSessionCookie(res, sid, secret) {
+  const sig = crypto.createHmac('sha256', secret).update(sid).digest('hex');
+  const val = sid + '.' + sig;
+  res.setHeader(
+    'Set-Cookie',
+    `dash_sid=${encodeURIComponent(val)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`
+  );
+}
 
 function pushLog(state, text) {
   if (!state || typeof state !== 'object') return;
@@ -31,6 +72,7 @@ function resolveIndexHtml() {
 function registerDashboard(client, state = {}) {
   const app = express();
   const PORT = process.env.PORT || 3000;
+  const SESSION_SECRET = process.env.SESSION_SECRET || 'default_dev_session_secret';
 
   state.cfg = state.cfg && typeof state.cfg === 'object' ? state.cfg : {};
   state.ratings = Array.isArray(state.ratings) ? state.ratings : [];
@@ -44,6 +86,134 @@ function registerDashboard(client, state = {}) {
       return res.status(404).type('text/plain').send('لم يتم العثور على ملف index.html');
     }
     res.sendFile(htmlPath);
+  });
+
+  app.get('/auth/discord', (req, res) => {
+    const clientId = process.env.CLIENT_ID || client.user?.id;
+    const redirectUri = process.env.REDIRECT_URI;
+    if (!clientId || !redirectUri) {
+      return res
+        .status(500)
+        .type('text/plain')
+        .send('يرجى ضبط CLIENT_ID و REDIRECT_URI في متغيرات البيئة.');
+    }
+
+    const oauthState = crypto.randomBytes(16).toString('hex');
+    sessions.set('oauth_' + oauthState, {
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
+
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'identify guilds',
+      state: oauthState,
+    });
+
+    res.redirect('https://discord.com/api/oauth2/authorize?' + params.toString());
+  });
+
+  app.get('/auth/discord/callback', async (req, res) => {
+    try {
+      const { code, state: oauthState } = req.query;
+      if (!code || !oauthState) {
+        return res.status(400).send('طلب تسجيل الدخول غير مكتمل.');
+      }
+      const pending = sessions.get('oauth_' + oauthState);
+      sessions.delete('oauth_' + oauthState);
+      if (!pending || Date.now() > pending.expiresAt) {
+        return res.status(400).send('انتهت صلاحية جلسة التحقق، أعد المحاولة.');
+      }
+
+      const clientId = process.env.CLIENT_ID || client.user?.id;
+      const clientSecret = process.env.CLIENT_SECRET;
+      const redirectUri = process.env.REDIRECT_URI;
+      if (!clientId || !clientSecret || !redirectUri) {
+        return res.status(500).send('إعدادات OAuth2 غير مكتملة في متغيرات البيئة.');
+      }
+
+      const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          grant_type: 'authorization_code',
+          code: String(code),
+          redirect_uri: redirectUri,
+        }),
+      });
+
+      if (!tokenRes.ok) {
+        return res.status(401).send('فشل التحقق من رمز الدخول مع Discord.');
+      }
+      const tokenData = await tokenRes.json();
+
+      const userRes = await fetch('https://discord.com/api/users/@me', {
+        headers: { Authorization: 'Bearer ' + tokenData.access_token },
+      });
+      if (!userRes.ok) {
+        return res.status(401).send('تعذر جلب بيانات حساب المستخدم.');
+      }
+      const userData = await userRes.json();
+
+      let guildsData = [];
+      const guildsRes = await fetch('https://discord.com/api/users/@me/guilds', {
+        headers: { Authorization: 'Bearer ' + tokenData.access_token },
+      });
+      if (guildsRes.ok) {
+        guildsData = await guildsRes.json();
+      }
+
+      const sid = crypto.randomBytes(24).toString('hex');
+      sessions.set(sid, {
+        user: {
+          id: userData.id,
+          username: userData.username,
+          globalName: userData.global_name || userData.username,
+          avatar: userData.avatar
+            ? `https://cdn.discordapp.com/avatars/${userData.id}/${userData.avatar}.png`
+            : null,
+        },
+        guilds: guildsData.map((g) => ({
+          id: g.id,
+          name: g.name,
+          icon: g.icon ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png` : null,
+          owner: Boolean(g.owner),
+          permissions: String(g.permissions || '0'),
+        })),
+        expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
+      });
+
+      setSessionCookie(res, sid, SESSION_SECRET);
+      res.redirect('/');
+    } catch (err) {
+      res.status(500).send('حدث خطأ أثناء تسجيل الدخول: ' + (err.message || ''));
+    }
+  });
+
+  app.post('/auth/logout', (req, res) => {
+    const cookies = parseCookies(req);
+    const token = cookies.dash_sid;
+    if (token) {
+      const sid = token.split('.')[0];
+      sessions.delete(sid);
+    }
+    res.setHeader('Set-Cookie', 'dash_sid=; Path=/; HttpOnly; Max-Age=0');
+    res.json({ ok: true });
+  });
+
+  app.get('/api/me', (req, res) => {
+    const sess = getSession(req, SESSION_SECRET);
+    if (!sess) {
+      return res.json({ authenticated: false, user: null, guilds: [] });
+    }
+    res.json({
+      authenticated: true,
+      user: sess.user,
+      guilds: sess.guilds,
+    });
   });
 
   app.get('/api/state', (req, res) => {
@@ -280,3 +450,4 @@ function registerDashboard(client, state = {}) {
 }
 
 module.exports = { registerDashboard };
+  
