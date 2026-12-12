@@ -25,119 +25,241 @@ const client = new Client({
   ]
 });
 
-function generateBotPackage(botName, mode) {
-  const cleanName = (botName || 'DiscordBot').trim() || 'DiscordBot';
-  const safeTitle = cleanName.replace(/[`'"]/g, '');
+function buildTicketBotCode(botName) {
+  const title = (botName || 'TicketBot').replace(/['"]/g, '');
+  return [
+    "require('dotenv').config();",
+    "const { Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType } = require('discord.js');",
+    "const TOKEN = process.env.DISCORD_TOKEN || '';",
+    "const client = new Client({ intents: [GatewayIntentBits.Guilds] });",
+    "const commands = [new SlashCommandBuilder().setName('ticket-panel').setDescription('Send ticket panel').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)].map((c) => c.toJSON());",
+    "client.once(Events.ClientReady, async (c) => {",
+    "  console.log('Ticket bot ready:', c.user.tag);",
+    "  const rest = new REST({ version: '10' }).setToken(TOKEN);",
+    "  await rest.put(Routes.applicationCommands(c.user.id), { body: commands });",
+    "});",
+    "client.on(Events.InteractionCreate, async (i) => {",
+    "  if (i.isChatInputCommand() && i.commandName === 'ticket-panel') {",
+    "    const emb = new EmbedBuilder().setColor(0x5865f2).setTitle('" + title + " Tickets').setDescription('Click to open a ticket.');",
+    "    const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('open_ticket').setLabel('Open Ticket').setStyle(ButtonStyle.Primary));",
+    "    return i.reply({ embeds: [emb], components: [row] });",
+    "  }",
+    "  if (i.isButton() && i.customId === 'open_ticket' && i.guild) {",
+    "    const oldCh = i.guild.channels.cache.find((c) => c.name === 'ticket-' + i.user.id);",
+    "    if (oldCh) return i.reply({ content: 'Open ticket: ' + oldCh.toString(), ephemeral: true });",
+    "    const ch = await i.guild.channels.create({ name: 'ticket-' + i.user.id, type: ChannelType.GuildText, permissionOverwrites: [{ id: i.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] }, { id: i.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] }, { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels] }] });",
+    "    const closeRow = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('close_ticket').setLabel('Close Ticket').setStyle(ButtonStyle.Danger));",
+    "    await ch.send({ content: 'Ticket for ' + i.user.toString(), components: [closeRow] });",
+    "    return i.reply({ content: 'Created ' + ch.toString(), ephemeral: true });",
+    "  }",
+    "  if (i.isButton() && i.customId === 'close_ticket' && i.channel) {",
+    "    await i.reply('Closing...');",
+    "    setTimeout(() => { i.channel.delete().catch(() => {}); }, 1500);",
+    "  }",
+    "});",
+    "client.login(TOKEN);"
+  ].join('\n');
+}
 
-  const modEnabled = mode === 'both' || mode === 'mod';
-  const welcomeEnabled = mode === 'both' || mode === 'welcome';
-  const ticketEnabled = mode === 'ticket';
+function buildStandardBotCode(botName, mode) {
+  const title = (botName || 'DiscordBot').replace(/['"]/g, '');
+  const mod = mode === 'both' || mode === 'mod';
+  const welcome = mode === 'both' || mode === 'welcome';
+  const intents = welcome ? 'GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers' : 'GatewayIntentBits.Guilds';
 
-  const intents = ['GatewayIntentBits.Guilds'];
-  if (welcomeEnabled) intents.push('GatewayIntentBits.GuildMembers');
-
-  const extraImports = ticketEnabled
-    ? ', ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType'
+  const cmds = mod
+    ? [
+        "new SlashCommandBuilder().setName('clear').setDescription('Clear messages').addIntegerOption((o)=>o.setName('amount').setDescription('1-100').setMinValue(1).setMaxValue(100).setRequired(true)).setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)",
+        "new SlashCommandBuilder().setName('lock').setDescription('Lock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)",
+        "new SlashCommandBuilder().setName('unlock').setDescription('Unlock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)",
+        "new SlashCommandBuilder().setName('timeout').setDescription('Timeout member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addIntegerOption((o)=>o.setName('minutes').setDescription('1-40320').setMinValue(1).setMaxValue(40320).setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)",
+        "new SlashCommandBuilder().setName('kick').setDescription('Kick member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)",
+        "new SlashCommandBuilder().setName('ban').setDescription('Ban member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)"
+      ].join(', ')
     : '';
 
-  const cmdList = [];
-  const codeLines = [];
-
-  if (modEnabled) {
-    cmdList.push(
-      "new SlashCommandBuilder().setName('clear').setDescription('Clear messages').addIntegerOption((o)=>o.setName('amount').setDescription('1-100').setMinValue(1).setMaxValue(100).setRequired(true)).setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)",
-      "new SlashCommandBuilder().setName('lock').setDescription('Lock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)",
-      "new SlashCommandBuilder().setName('unlock').setDescription('Unlock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)",
-      "new SlashCommandBuilder().setName('timeout').setDescription('Timeout member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addIntegerOption((o)=>o.setName('minutes').setDescription('1-40320').setMinValue(1).setMaxValue(40320).setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)",
-      "new SlashCommandBuilder().setName('kick').setDescription('Kick member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)",
-      "new SlashCommandBuilder().setName('ban').setDescription('Ban member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)"
-    );
-
-    codeLines.push(
-      "    if (interaction.commandName === 'clear') {",
-      "      const amt = interaction.options.getInteger('amount', true);",
-      "      if (!interaction.channel || !('bulkDelete' in interaction.channel)) return interaction.reply({ content: 'Cannot clear here.', ephemeral: true });",
-      "      const del = await interaction.channel.bulkDelete(amt, true);",
-      "      return interaction.reply({ content: 'Cleared ' + del.size + ' messages.', ephemeral: true });",
-      "    }",
-      "    if (interaction.commandName === 'lock') {",
-      "      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) return interaction.reply({ content: 'Cannot lock here.', ephemeral: true });",
-      "      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: false });",
-      "      return interaction.reply('Channel locked.');",
-      "    }",
-      "    if (interaction.commandName === 'unlock') {",
-      "      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) return interaction.reply({ content: 'Cannot unlock here.', ephemeral: true });",
-      "      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: null });",
-      "      return interaction.reply('Channel unlocked.');",
-      "    }",
-      "    if (interaction.commandName === 'timeout') {",
-      "      if (!interaction.guild) return;",
-      "      const u = interaction.options.getUser('user', true);",
-      "      const m = interaction.options.getInteger('minutes', true);",
-      "      const r = interaction.options.getString('reason') || 'No reason';",
-      "      const mem = await interaction.guild.members.fetch(u.id).catch(() => null);",
-      "      if (!mem || !mem.moderatable) return interaction.reply({ content: 'Cannot timeout member.', ephemeral: true });",
-      "      await mem.timeout(m * 60 * 1000, r);",
-      "      return interaction.reply('Timed out ' + u.tag + ' for ' + m + 'm. Reason: ' + r);",
-      "    }",
-      "    if (interaction.commandName === 'kick') {",
-      "      if (!interaction.guild) return;",
-      "      const u = interaction.options.getUser('user', true);",
-      "      const r = interaction.options.getString('reason') || 'No reason';",
-      "      const mem = await interaction.guild.members.fetch(u.id).catch(() => null);",
-      "      if (!mem || !mem.kickable) return interaction.reply({ content: 'Cannot kick member.', ephemeral: true });",
-      "      await mem.kick(r);",
-      "      return interaction.reply('Kicked ' + u.tag + '. Reason: ' + r);",
-      "    }",
-      "    if (interaction.commandName === 'ban') {",
-      "      if (!interaction.guild) return;",
-      "      const u = interaction.options.getUser('user', true);",
-      "      const r = interaction.options.getString('reason') || 'No reason';",
-      "      const mem = await interaction.guild.members.fetch(u.id).catch(() => null);",
-      "      if (mem && !mem.bannable) return interaction.reply({ content: 'Cannot ban member.', ephemeral: true });",
-      "      await interaction.guild.members.ban(u.id, { reason: r });",
-      "      return interaction.reply('Banned ' + u.tag + '. Reason: ' + r);",
-      "    }"
-    );
-  }
-
-  if (ticketEnabled) {
-    cmdList.push(
-      "new SlashCommandBuilder().setName('ticket-panel').setDescription('Send ticket panel').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)"
-    );
-
-    codeLines.push(
-      "    if (interaction.commandName === 'ticket-panel') {",
-      "      const emb = new EmbedBuilder().setColor(0x5865f2).setTitle('Support Tickets').setDescription('Click the button to open a ticket.');",
-      "      const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('open_ticket').setLabel('Open Ticket').setStyle(ButtonStyle.Primary));",
-      "      return interaction.reply({ embeds: [emb], components: [row] });",
-      "    }"
-    );
-  }
-
-  const buttonCode = ticketEnabled
+  const runs = mod
     ? [
-        "  if (interaction.isButton() && interaction.customId === 'open_ticket') {",
-        "    if (!interaction.guild) return;",
-        "    const exists = interaction.guild.channels.cache.find((c) => c.name === 'ticket-' + interaction.user.id);",
-        "    if (exists) return interaction.reply({ content: 'Ticket already open: ' + exists.toString(), ephemeral: true });",
-        "    const ch = await interaction.guild.channels.create({",
-        "      name: 'ticket-' + interaction.user.id,",
-        "      type: ChannelType.GuildText,",
-        "      permissionOverwrites: [",
-        "        { id: interaction.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },",
-        "        { id: interaction.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] },",
-        "        { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels] }",
-        "      ]",
-        "    });",
-        "    const closeRow = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('close_ticket').setLabel('Close Ticket').setStyle(ButtonStyle.Danger));",
-        "    await ch.send({ content: 'Welcome ' + interaction.user.toString(), components: [closeRow] });",
-        "    return interaction.reply({ content: 'Created ' + ch.toString(), ephemeral: true });",
-        "  }",
-        "  if (interaction.isButton() && interaction.customId === 'close_ticket') {",
-        "    if (!interaction.channel) return;",
-        "    await interaction.reply('Closing ticket...');",
-        "    setTimeout(() => { interaction.channel.delete().catch(() => {}); }, 1500);",
-        "  }"
+        "  if (i.commandName === 'clear') { const a = i.options.getInteger('amount', true); if (!i.channel || !('bulkDelete' in i.channel)) return i.reply({ content: 'Error', ephemeral: true }); const d = await i.channel.bulkDelete(a, true); return i.reply({ content: 'Deleted ' + d.size, ephemeral: true }); }",
+        "  if (i.commandName === 'lock') { if (!i.guild || !i.channel || !('permissionOverwrites' in i.channel)) return i.reply({ content: 'Error', ephemeral: true }); await i.channel.permissionOverwrites.edit(i.guild.roles.everyone, { SendMessages: false }); return i.reply('Locked'); }",
+        "  if (i.commandName === 'unlock') { if (!i.guild || !i.channel || !('permissionOverwrites' in i.channel)) return i.reply({ content: 'Error', ephemeral: true }); await i.channel.permissionOverwrites.edit(i.guild.roles.everyone, { SendMessages: null }); return i.reply('Unlocked'); }",
+        "  if (i.commandName === 'timeout') { if (!i.guild) return; const u = i.options.getUser('user', true); const m = i.options.getInteger('minutes', true); const r = i.options.getString('reason') || 'None'; const mem = await i.guild.members.fetch(u.id).catch(()=>null); if (!mem || !mem.moderatable) return i.reply({ content: 'No perm', ephemeral: true }); await mem.timeout(m*60000, r); return i.reply('Timeout ' + u.tag); }",
+        "  if (i.commandName === 'kick') { if (!i.guild) return; const u = i.options.getUser('user', true); const r = i.options.getString('reason') || 'None'; const mem = await i.guild.members.fetch(u.id).catch(()=>null); if (!mem || !mem.kickable) return i.reply({ content: 'No perm', ephemeral: true }); await mem.kick(r); return i.reply('Kicked ' + u.tag); }",
+        "  if (i.commandName === 'ban') { if (!i.guild) return; const u = i.options.getUser('user', true); const r = i.options.getString('reason') || 'None'; const mem = await i.guild.members.fetch(u.id).catch(()=>null); if (mem && !mem.bannable) return i.reply({ content: 'No perm', ephemeral: true }); await i.guild.members.ban(u.id, { reason: r }); return i.reply('Banned ' + u.tag); }"
       ].join('\n')
-    
+    : '';
+
+  const wel = welcome
+    ? [
+        "client.on(Events.GuildMemberAdd, async (member) => {",
+        "  if (!WELCOME_CHANNEL_ID) return;",
+        "  const ch = member.guild.channels.cache.get(WELCOME_CHANNEL_ID);",
+        "  if (!ch || !ch.isTextBased()) return;",
+        "  const emb = new EmbedBuilder().setColor(0x5865f2).setTitle('" + title + "').setDescription('Welcome ' + member.user.username);",
+        "  await ch.send({ embeds: [emb] });",
+        "});"
+      ].join('\n')
+    : '';
+
+  return [
+    "require('dotenv').config();",
+    "const { Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');",
+    "const TOKEN = process.env.DISCORD_TOKEN || '';",
+    "const WELCOME_CHANNEL_ID = process.env.WELCOME_CHANNEL_ID || '';",
+    "const client = new Client({ intents: [" + intents + "] });",
+    "const commands = [" + cmds + "].map((c) => c.toJSON());",
+    "client.once(Events.ClientReady, async (c) => {",
+    "  console.log('Bot ready:', c.user.tag);",
+    "  const rest = new REST({ version: '10' }).setToken(TOKEN);",
+    "  await rest.put(Routes.applicationCommands(c.user.id), { body: commands });",
+    "});",
+    "client.on(Events.InteractionCreate, async (i) => {",
+    "  if (!i.isChatInputCommand()) return;",
+    "  try {",
+    runs,
+    "  } catch (e) { console.error(e); }",
+    "});",
+    wel,
+    "client.login(TOKEN);"
+  ].join('\n');
+}
+
+function generateBotPackage(botName, mode) {
+  const cleanName = (botName || 'DiscordBot').trim() || 'DiscordBot';
+  const indexJs = mode === 'ticket' ? buildTicketBotCode(cleanName) : buildStandardBotCode(cleanName, mode);
+  const packageJson = JSON.stringify(
+    {
+      name: cleanName.toLowerCase().replace(/[^a-z0-9-_]/g, '-') || 'discord-bot',
+      version: '1.0.0',
+      main: 'index.js',
+      scripts: { start: 'node index.js' },
+      dependencies: { 'discord.js': '^14.16.3', dotenv: '^16.4.5' }
+    },
+    null,
+    2
+  );
+  const envExample = 'DISCORD_TOKEN=\nWELCOME_CHANNEL_ID=\n';
+  return { indexJs, packageJson, envExample };
+}
+
+const commands = [
+  new SlashCommandBuilder().setName('clear').setDescription('Clear messages').addIntegerOption((o) => o.setName('amount').setDescription('1-100').setMinValue(1).setMaxValue(100).setRequired(true)).setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
+  new SlashCommandBuilder().setName('lock').setDescription('Lock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+  new SlashCommandBuilder().setName('unlock').setDescription('Unlock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+  new SlashCommandBuilder().setName('timeout').setDescription('Timeout member').addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)).addIntegerOption((o) => o.setName('minutes').setDescription('1-40320').setMinValue(1).setMaxValue(40320).setRequired(true)).addStringOption((o) => o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
+  new SlashCommandBuilder().setName('kick').setDescription('Kick member').addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o) => o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.KickMembers),
+  new SlashCommandBuilder().setName('ban').setDescription('Ban member').addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o) => o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
+  new SlashCommandBuilder()
+    .setName('makebot')
+    .setDescription('Generate bot files')
+    .addStringOption((o) => o.setName('name').setDescription('Bot name').setRequired(true))
+    .addStringOption((o) =>
+      o.setName('features').setDescription('Features').setRequired(true).addChoices(
+        { name: 'Moderation + Welcome', value: 'both' },
+        { name: 'Moderation Only', value: 'mod' },
+        { name: 'Welcome Only', value: 'welcome' },
+        { name: 'Ticket System', value: 'ticket' }
+      )
+    )
+].map((c) => c.toJSON());
+
+client.once(Events.ClientReady, async (readyClient) => {
+  console.log('Bot ready:', readyClient.user.tag);
+  try {
+    const rest = new REST({ version: '10' }).setToken(TOKEN);
+    await rest.put(Routes.applicationCommands(readyClient.user.id), { body: commands });
+    console.log('Slash commands registered.');
+  } catch (err) {
+    console.error('Register error:', err.message);
+  }
+});
+
+client.on(Events.InteractionCreate, async (interaction) => {
+  if (!interaction.isChatInputCommand()) return;
+  try {
+    if (interaction.commandName === 'makebot') {
+      const name = interaction.options.getString('name', true);
+      const features = interaction.options.getString('features', true);
+      const { indexJs, packageJson, envExample } = generateBotPackage(name, features);
+
+      await interaction.reply({
+        content: 'Generated files for ' + name,
+        files: [
+          new AttachmentBuilder(Buffer.from(indexJs, 'utf8'), { name: 'index.js' }),
+          new AttachmentBuilder(Buffer.from(packageJson, 'utf8'), { name: 'package.json' }),
+          new AttachmentBuilder(Buffer.from(envExample, 'utf8'), { name: '.env.example' })
+        ]
+      });
+      return;
+    }
+
+    if (interaction.commandName === 'clear') {
+      const amount = interaction.options.getInteger('amount', true);
+      if (!interaction.channel || !('bulkDelete' in interaction.channel)) return interaction.reply({ content: 'Cannot clear here.', ephemeral: true });
+      const deleted = await interaction.channel.bulkDelete(amount, true);
+      return interaction.reply({ content: 'Cleared ' + deleted.size + ' messages.', ephemeral: true });
+    }
+
+    if (interaction.commandName === 'lock') {
+      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) return interaction.reply({ content: 'Cannot lock here.', ephemeral: true });
+      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: false });
+      return interaction.reply('Channel locked.');
+    }
+
+    if (interaction.commandName === 'unlock') {
+      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) return interaction.reply({ content: 'Cannot unlock here.', ephemeral: true });
+      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: null });
+      return interaction.reply('Channel unlocked.');
+    }
+
+    if (interaction.commandName === 'timeout') {
+      if (!interaction.guild) return;
+      const targetUser = interaction.options.getUser('user', true);
+      const minutes = interaction.options.getInteger('minutes', true);
+      const reason = interaction.options.getString('reason') || 'No reason';
+      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+      if (!member || !member.moderatable) return interaction.reply({ content: 'Cannot timeout member.', ephemeral: true });
+      await member.timeout(minutes * 60 * 1000, reason);
+      return interaction.reply('Timed out ' + targetUser.tag + ' for ' + minutes + 'm. Reason: ' + reason);
+    }
+
+    if (interaction.commandName === 'kick') {
+      if (!interaction.guild) return;
+      const targetUser = interaction.options.getUser('user', true);
+      const reason = interaction.options.getString('reason') || 'No reason';
+      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+      if (!member || !member.kickable) return interaction.reply({ content: 'Cannot kick member.', ephemeral: true });
+      await member.kick(reason);
+      return interaction.reply('Kicked ' + targetUser.tag + '. Reason: ' + reason);
+    }
+
+    if (interaction.commandName === 'ban') {
+      if (!interaction.guild) return;
+      const targetUser = interaction.options.getUser('user', true);
+      const reason = interaction.options.getString('reason') || 'No reason';
+      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+      if (member && !member.bannable) return interaction.reply({ content: 'Cannot ban member.', ephemeral: true });
+      await interaction.guild.members.ban(targetUser.id, { reason });
+      return interaction.reply('Banned ' + targetUser.tag + '. Reason: ' + reason);
+    }
+  } catch (err) {
+    console.error(err);
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({ content: 'Error executing command.', ephemeral: true }).catch(() => {});
+    }
+  }
+});
+
+client.on(Events.GuildMemberAdd, async (member) => {
+  if (!WELCOME_CHANNEL_ID) return;
+  const channel = member.guild.channels.cache.get(WELCOME_CHANNEL_ID);
+  if (!channel || !channel.isTextBased()) return;
+  const embed = new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle('Welcome')
+    .setDescription('Welcome ' + member.user.username + '!')
+    .setThumbnail(member.user.displayAvatarURL());
+  await channel.send({ embeds: [embed] });
+});
+
+client.login(TOKEN);
