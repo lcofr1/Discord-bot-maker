@@ -1,254 +1,101 @@
+const express = require('express');
 const {
-  Client,
-  GatewayIntentBits,
-  Partials,
-  Collection,
-  REST,
-  Routes,
-  SlashCommandBuilder,
-  PermissionFlagsBits,
   ChannelType,
   EmbedBuilder,
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
 } = require('discord.js');
-const { registerDashboard } = require('./dashboard');
 
-const TOKEN = process.env.DISCORD_TOKEN || process.env.TOKEN;
+const esc = (s) =>
+  String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 
-if (!TOKEN) {
-  console.error('Missing DISCORD_TOKEN environment variable.');
-  process.exit(1);
-}
-
-const client = new Client({
-  intents: [
-    GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMembers,
-    GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildVoiceStates,
-  ],
-  partials: [Partials.Channel, Partials.Message, Partials.User, Partials.GuildMember],
-});
-
-client.commands = new Collection();
-
-const state = {
-  cfg: {
-    channelId: '',
-    roleId: '',
-    title: 'التذاكر',
-    desc: 'اضغط على الزر لفتح تذكرة جديدة.',
-    welcome: 'مرحباً بك {user} في تذكرتك، سيقوم فريق الإدارة بالرد عليك قريباً.',
-    welcomeChannelId: '',
-    welcomeMsg: 'أهلاً بك {user} في {server}! أنت العضو رقم {count}.',
-  },
-  ratings: [],
-  modLogs: [],
-};
-
-function logAction(text) {
+function pushLog(state, text) {
+  if (!state || typeof state !== 'object') return;
+  if (!Array.isArray(state.modLogs)) state.modLogs = [];
   const t = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  state.modLogs.unshift(`[${t}] ${text}`);
+  state.modLogs.unshift('[' + t + '] ' + text);
   if (state.modLogs.length > 30) state.modLogs.pop();
 }
 
-const commands = [
-  new SlashCommandBuilder()
-    .setName('ticket-panel')
-    .setDescription('إرسال لوحة التذاكر في الروم')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+function registerDashboard(client, state = {}) {
+  const app = express();
+  const PORT = process.env.PORT || 3000;
 
-  new SlashCommandBuilder()
-    .setName('rate')
-    .setDescription('إضافة تقييم للسيرفر أو الخدمة')
-    .addIntegerOption((opt) =>
-      opt.setName('stars').setDescription('عدد النجوم من 1 إلى 5').setRequired(true).setMinValue(1).setMaxValue(5)
-    )
-    .addStringOption((opt) =>
-      opt.setName('comment').setDescription('تعليقك أو ملاحظتك').setRequired(false)
-    ),
+  state.cfg = state.cfg && typeof state.cfg === 'object' ? state.cfg : {};
+  state.ratings = Array.isArray(state.ratings) ? state.ratings : [];
+  state.modLogs = Array.isArray(state.modLogs) ? state.modLogs : [];
 
-  new SlashCommandBuilder()
-    .setName('lock')
-    .setDescription('قفل الروم الحالي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+  app.use(express.json());
 
-  new SlashCommandBuilder()
-    .setName('unlock')
-    .setDescription('إلغاء قفل الروم الحالي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+  app.get('/api/state', (req, res) => {
+    const guild = client.guilds.cache.first();
+    const textChannels = guild
+      ? guild.channels.cache
+          .filter((c) => c.type === ChannelType.GuildText)
+          .map((c) => ({ id: c.id, name: c.name }))
+      : [];
+    const voiceChannels = guild
+      ? guild.channels.cache
+          .filter((c) => c.type === ChannelType.GuildVoice)
+          .map((c) => ({ id: c.id, name: c.name }))
+      : [];
+    const roles = guild
+      ? guild.roles.cache
+          .filter((r) => !r.managed && r.id !== guild.id)
+          .map((r) => ({ id: r.id, name: r.name }))
+      : [];
 
-  new SlashCommandBuilder()
-    .setName('clear')
-    .setDescription('حذف عدد من الرسائل في الروم الحالي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
-    .addIntegerOption((opt) =>
-      opt.setName('amount').setDescription('عدد الرسائل (1 - 100)').setRequired(true).setMinValue(1).setMaxValue(100)
-    ),
+    const avgRating =
+      state.ratings.length > 0
+        ? (state.ratings.reduce((acc, item) => acc + Number(item.stars || 0), 0) / state.ratings.length).toFixed(1)
+        : '0.0';
 
-  new SlashCommandBuilder()
-    .setName('timeout')
-    .setDescription('إعطاء تايم أوت لعضو')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true))
-    .addIntegerOption((opt) =>
-      opt.setName('minutes').setDescription('المدة بالدقائق (1 - 40320)').setRequired(true).setMinValue(1).setMaxValue(40320)
-    )
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب').setRequired(false)),
-
-  new SlashCommandBuilder()
-    .setName('untimeout')
-    .setDescription('إلغاء التايم أوت عن عضو')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true)),
-
-  new SlashCommandBuilder()
-    .setName('kick')
-    .setDescription('طرد عضو من السيرفر')
-    .setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب').setRequired(false)),
-
-  new SlashCommandBuilder()
-    .setName('ban')
-    .setDescription('حظر عضو من السيرفر')
-    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true))
-    .addStringOption((opt) => opt.setName('reason').setDescription('السبب').setRequired(false)),
-
-  new SlashCommandBuilder()
-    .setName('move')
-    .setDescription('سحب عضو إلى روم صوتي')
-    .setDefaultMemberPermissions(PermissionFlagsBits.MoveMembers)
-    .addUserOption((opt) => opt.setName('user').setDescription('العضو').setRequired(true))
-    .addChannelOption((opt) =>
-      opt
-        .setName('channel')
-        .setDescription('الروم الصوتي')
-        .addChannelTypes(ChannelType.GuildVoice)
-        .setRequired(true)
-    ),
-];
-
-client.once('ready', async () => {
-  console.log(`Online: ${client.user.tag}`);
-
-  try {
-    const rest = new REST({ version: '10' }).setToken(TOKEN);
-    await rest.put(Routes.applicationCommands(client.user.id), {
-      body: commands.map((c) => c.toJSON()),
+    res.json({
+      online: Boolean(client.user),
+      tag: client.user ? client.user.tag : 'جاري التشغيل...',
+      ping: client.ws.ping || 0,
+      guildsCount: client.guilds.cache.size,
+      membersCount: guild ? guild.memberCount || 0 : 0,
+      avgRating,
+      textChannels,
+      voiceChannels,
+      roles,
+      cfg: state.cfg,
+      ratings: state.ratings,
+      modLogs: state.modLogs,
     });
-    console.log('Slash commands registered.');
-  } catch (err) {
-    console.error('Failed to register slash commands:', err);
-  }
-});
+  });
 
-client.on('guildMemberAdd', async (member) => {
-  try {
-    const guild = member.guild;
-    const chId = state.cfg.welcomeChannelId || guild.systemChannelId;
-    const channel =
-      (chId ? await guild.channels.fetch(chId).catch(() => null) : null) ||
-      guild.channels.cache.find((c) => c.type === ChannelType.GuildText && c.permissionsFor(guild.members.me)?.has(PermissionFlagsBits.SendMessages));
+  app.post('/api/tickets/settings', (req, res) => {
+    const b = req.body || {};
+    if (typeof b.channelId === 'string') state.cfg.channelId = b.channelId;
+    if (typeof b.roleId === 'string') state.cfg.roleId = b.roleId;
+    if (typeof b.title === 'string' && b.title.trim()) state.cfg.title = b.title.trim();
+    if (typeof b.desc === 'string' && b.desc.trim()) state.cfg.desc = b.desc.trim();
+    if (typeof b.welcome === 'string' && b.welcome.trim()) state.cfg.welcome = b.welcome.trim();
+    if (typeof b.welcomeChannelId === 'string') state.cfg.welcomeChannelId = b.welcomeChannelId;
+    if (typeof b.welcomeMsg === 'string' && b.welcomeMsg.trim()) state.cfg.welcomeMsg = b.welcomeMsg.trim();
 
-    if (!channel || !channel.isTextBased()) return;
+    pushLog(state, 'تم تحديث إعدادات التذاكر والترحيب من لوحة التحكم.');
+    res.json({ ok: true });
+  });
 
-    const template = state.cfg.welcomeMsg || 'أهلاً بك {user} في {server}! أنت العضو رقم {count}.';
-    const content = template
-      .replace(/\{user\}/g, `<@${member.id}>`)
-      .replace(/\{server\}/g, guild.name)
-      .replace(/\{count\}/g, String(guild.memberCount || 0));
+  app.post('/api/tickets/deploy', async (req, res) => {
+    try {
+      const guild = client.guilds.cache.first();
+      if (!guild) return res.status(400).json({ ok: false, error: 'السيرفر غير متاح.' });
 
-    await channel.send(content);
-  } catch (err) {
-    console.error('Welcome error:', err);
-  }
-});
-
-client.on('interactionCreate', async (interaction) => {
-  try {
-    if (interaction.isButton()) {
-      if (interaction.customId === 'open_ticket') {
-        const guild = interaction.guild;
-        if (!guild) return;
-
-        const existing = guild.channels.cache.find(
-          (c) => c.type === ChannelType.GuildText && c.topic === `ticket:${interaction.user.id}`
-        );
-        if (existing) {
-          return interaction.reply({ content: `لديك تذكرة مفتوحة بالفعل: <#${existing.id}>`, ephemeral: true });
-        }
-
-        const overwrites = [
-          { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-          {
-            id: interaction.user.id,
-            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
-          },
-          {
-            id: client.user.id,
-            allow: [
-              PermissionFlagsBits.ViewChannel,
-              PermissionFlagsBits.SendMessages,
-              PermissionFlagsBits.ManageChannels,
-              PermissionFlagsBits.ReadMessageHistory,
-            ],
-          },
-        ];
-
-        if (state.cfg.roleId) {
-          overwrites.push({
-            id: state.cfg.roleId,
-            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
-          });
-        }
-
-        const ticketChannel = await guild.channels.create({
-          name: `ticket-${interaction.user.username.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 15) || interaction.user.id.slice(-4)}`,
-          type: ChannelType.GuildText,
-          topic: `ticket:${interaction.user.id}`,
-          permissionOverwrites: overwrites,
-        });
-
-        const welcomeText = (state.cfg.welcome || 'مرحباً بك {user} في تذكرتك، سيقوم فريق الإدارة بالرد عليك قريباً.').replace(
-          /\{user\}/g,
-          `<@${interaction.user.id}>`
-        );
-
-        const closeRow = new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId('close_ticket').setLabel('إغلاق التذكرة').setStyle(ButtonStyle.Danger)
-        );
-
-        const mentionRole = state.cfg.roleId ? `<@&${state.cfg.roleId}>` : '';
-        await ticketChannel.send({
-          content: `${mentionRole} <@${interaction.user.id}>\n${welcomeText}`.trim(),
-          components: [closeRow],
-        });
-
-        logAction(`تم فتح تذكرة بواسطة ${interaction.user.tag} (#${ticketChannel.name}).`);
-        return interaction.reply({ content: `تم إنشاء تذكرتك بنجاح: <#${ticketChannel.id}>`, ephemeral: true });
+      const targetId = (req.body && req.body.channelId) || state.cfg.channelId;
+      const ch = targetId ? await guild.channels.fetch(targetId).catch(() => null) : null;
+      if (!ch || !ch.isTextBased()) {
+        return res.status(400).json({ ok: false, error: 'اختر روماً كتابياً صحيحاً لإرسال لوحة التذاكر.' });
       }
 
-      if (interaction.customId === 'close_ticket') {
-        await interaction.reply({ content: 'سيتم إغلاق التذكرة خلال 3 ثوانٍ...' });
-        const chName = interaction.channel?.name || 'ticket';
-        setTimeout(() => {
-          interaction.channel?.delete().catch(() => {});
-        }, 3000);
-        logAction(`تم إغلاق تذكرة #${chName} بواسطة ${interaction.user.tag}.`);
-      }
-      return;
-    }
-
-    if (!interaction.isChatInputCommand()) return;
-
-    const { commandName } = interaction;
-
-    if (commandName === 'ticket-panel') {
       const emb = new EmbedBuilder()
         .setTitle(state.cfg.title || 'التذاكر')
         .setDescription(state.cfg.desc || 'اضغط على الزر لفتح تذكرة جديدة.')
@@ -258,166 +105,308 @@ client.on('interactionCreate', async (interaction) => {
         new ButtonBuilder().setCustomId('open_ticket').setLabel('فتح تذكرة').setStyle(ButtonStyle.Primary)
       );
 
-      await interaction.channel.send({ embeds: [emb], components: [row] });
-      logAction(`تم إرسال لوحة التذاكر عبر /ticket-panel في #${interaction.channel.name}.`);
-      return interaction.reply({ content: 'تم إرسال لوحة التذاكر بنجاح.', ephemeral: true });
+      await ch.send({ embeds: [emb], components: [row] });
+      pushLog(state, 'تم إرسال لوحة التذاكر في #' + ch.name + '.');
+      res.json({ ok: true, msg: 'تم إرسال لوحة التذاكر في #' + ch.name + '.' });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'تعذر إرسال لوحة التذاكر.' });
     }
+  });
 
-    if (commandName === 'rate') {
-      const stars = interaction.options.getInteger('stars', true);
-      const comment = interaction.options.getString('comment') || 'بدون تعليق';
-      state.ratings.unshift({
-        stars,
-        comment,
-        by: interaction.user.tag,
+  app.post('/api/ratings/add', async (req, res) => {
+    try {
+      const { stars, comment, channelId, by } = req.body || {};
+      const num = Number(stars);
+      if (!num || num < 1 || num > 5) {
+        return res.status(400).json({ ok: false, error: 'التقييم يجب أن يكون من 1 إلى 5.' });
+      }
+
+      const cleanComment = String(comment || 'بدون تعليق').trim();
+      const cleanBy = String(by || 'لوحة التحكم').trim();
+      const entry = {
+        stars: num,
+        comment: cleanComment,
+        by: cleanBy,
         time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-      });
+      };
+
+      state.ratings.unshift(entry);
       if (state.ratings.length > 40) state.ratings.pop();
-      logAction(`تم تسجيل تقييم (${stars}/5) عبر /rate من ${interaction.user.tag}.`);
-      return interaction.reply({
-        content: `${'⭐'.repeat(stars)} **(${stars}/5)** — تم تسجيل تقييمك بنجاح: ${comment}`,
-      });
-    }
 
-    if (commandName === 'lock') {
-      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: false });
-      logAction(`تم قفل #${interaction.channel.name} عبر /lock.`);
-      return interaction.reply({ content: 'تم قفل الروم بنجاح.' });
-    }
-
-    if (commandName === 'unlock') {
-      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: null });
-      logAction(`تم إلغاء قفل #${interaction.channel.name} عبر /unlock.`);
-      return interaction.reply({ content: 'تم إلغاء قفل الروم بنجاح.' });
-    }
-
-    if (commandName === 'clear') {
-      const amount = interaction.options.getInteger('amount', true);
-      const deleted = await interaction.channel.bulkDelete(amount, true);
-      logAction(`تم حذف ${deleted.size} رسالة في #${interaction.channel.name} عبر /clear.`);
-      return interaction.reply({ content: `تم حذف ${deleted.size} رسالة.`, ephemeral: true });
-    }
-
-    if (commandName === 'timeout') {
-      const user = interaction.options.getUser('user', true);
-      const minutes = interaction.options.getInteger('minutes', true);
-      const reason = interaction.options.getString('reason') || 'بدون سبب';
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member || !member.moderatable) {
-        return interaction.reply({ content: 'تعذر إعطاء التايم أوت لهذا العضو.', ephemeral: true });
+      if (channelId) {
+        const ch = await client.channels.fetch(channelId).catch(() => null);
+        if (ch && ch.isTextBased()) {
+          await ch.send({
+            content: '⭐'.repeat(num) + ' **(' + num + '/5)** — ' + cleanComment + ' *(بواسطة ' + cleanBy + ')*',
+          });
+        }
       }
-      await member.timeout(minutes * 60 * 1000, reason);
-      logAction(`تم إعطاء ${user.tag} تايم أوت لمدة ${minutes} دقيقة (${reason}).`);
-      return interaction.reply({ content: `تم إعطاء ${user.tag} تايم أوت لمدة ${minutes} دقيقة.` });
-    }
 
-    if (commandName === 'untimeout') {
-      const user = interaction.options.getUser('user', true);
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member || !member.moderatable) {
-        return interaction.reply({ content: 'تعذر إلغاء التايم أوت عن هذا العضو.', ephemeral: true });
+      pushLog(state, 'تم تسجيل تقييم (' + num + '/5) من ' + cleanBy + '.');
+      res.json({ ok: true, ratings: state.ratings });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: 'تعذر إضافة التقييم.' });
+    }
+  });
+
+  app.post('/api/mod/send', async (req, res) => {
+    try {
+      const { channelId, message } = req.body || {};
+      if (!channelId || !String(message || '').trim()) {
+        return res.status(400).json({ ok: false, error: 'يجب اختيار الروم وكتابة نص الرسالة.' });
       }
-      await member.timeout(null);
-      logAction(`تم إلغاء التايم أوت عن ${user.tag}.`);
-      return interaction.reply({ content: `تم إلغاء التايم أوت عن ${user.tag}.` });
-    }
-
-    if (commandName === 'kick') {
-      const user = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'بدون سبب';
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member || !member.kickable) {
-        return interaction.reply({ content: 'تعذر طرد هذا العضو.', ephemeral: true });
+      const ch = await client.channels.fetch(channelId).catch(() => null);
+      if (!ch || !ch.isTextBased()) {
+        return res.status(400).json({ ok: false, error: 'الروم المحدد غير صالح.' });
       }
-      await member.kick(reason);
-      logAction(`تم طرد ${user.tag} (${reason}).`);
-      return interaction.reply({ content: `تم طرد ${user.tag}.` });
+      await ch.send(String(message).trim());
+      pushLog(state, 'تم إرسال رسالة إلى #' + ch.name + '.');
+      res.json({ ok: true, msg: 'تم إرسال الرسالة إلى #' + ch.name + '.' });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: 'تعذر إرسال الرسالة.' });
     }
+  });
 
-    if (commandName === 'ban') {
-      const user = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'بدون سبب';
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member || !member.bannable) {
-        return interaction.reply({ content: 'تعذر حظر هذا العضو.', ephemeral: true });
+  app.post('/api/mod/action', async (req, res) => {
+    try {
+      const guild = client.guilds.cache.first();
+      if (!guild) return res.status(400).json({ ok: false, error: 'السيرفر غير موجود.' });
+
+      const { action, userId, channelId, voiceChannelId, minutes, amount, reason } = req.body || {};
+      const cleanReason = String(reason || 'بدون سبب').trim();
+
+      if (action === 'clear') {
+        const ch = await client.channels.fetch(channelId).catch(() => null);
+        const amt = Number(amount);
+        if (!ch || !ch.bulkDelete || !amt || amt < 1 || amt > 100) {
+          return res.status(400).json({ ok: false, error: 'اختر روماً وعدد رسائل صحيح (1 - 100).' });
+        }
+        const del = await ch.bulkDelete(amt, true);
+        const msg = 'تم حذف ' + del.size + ' رسالة في #' + ch.name + '.';
+        pushLog(state, msg);
+        return res.json({ ok: true, msg });
       }
-      await member.ban({ reason });
-      logAction(`تم حظر ${user.tag} (${reason}).`);
-      return interaction.reply({ content: `تم حظر ${user.tag}.` });
-    }
 
-    if (commandName === 'move') {
-      const user = interaction.options.getUser('user', true);
-      const voiceCh = interaction.options.getChannel('channel', true);
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member || !member.voice?.channel) {
-        return interaction.reply({ content: 'العضو غير متواجد في أي روم صوتي.', ephemeral: true });
+      if (action === 'lock' || action === 'unlock') {
+        const ch = await client.channels.fetch(channelId).catch(() => null);
+        if (!ch || ch.type !== ChannelType.GuildText || !ch.permissionOverwrites) {
+          return res.status(400).json({ ok: false, error: 'اختر روماً كتابياً صحيحاً.' });
+        }
+        const isLock = action === 'lock';
+        await ch.permissionOverwrites.edit(guild.roles.everyone, {
+          SendMessages: isLock ? false : null,
+        });
+        const msg = isLock ? 'تم قفل #' + ch.name + '.' : 'تم إلغاء قفل #' + ch.name + '.';
+        pushLog(state, msg);
+        return res.json({ ok: true, msg });
       }
-      await member.voice.setChannel(voiceCh);
-      logAction(`تم سحب ${user.tag} إلى ${voiceCh.name}.`);
-      return interaction.reply({ content: `تم سحب ${user.tag} إلى ${voiceCh.name}.` });
-    }
-  } catch (err) {
-    console.error('Interaction error:', err);
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content: 'حدث خطأ أثناء تنفيذ الأمر.', ephemeral: true }).catch(() => {});
-    } else {
-      await interaction.reply({ content: 'حدث خطأ أثناء تنفيذ الأمر.', ephemeral: true }).catch(() => {});
-    }
-  }
-});
 
-client.on('messageCreate', async (message) => {
-  if (!message.guild || message.author.bot) return;
-  const content = message.content.trim();
-  const parts = content.split(/\s+/);
-  const cmd = parts[0];
+      if (!userId) return res.status(400).json({ ok: false, error: 'يرجى إدخال آيدي العضو (User ID).' });
+      const member = await guild.members.fetch(String(userId).trim()).catch(() => null);
+      if (!member) return res.status(404).json({ ok: false, error: 'العضو غير موجود في السيرفر.' });
 
-  try {
-    if (cmd === 'قفل') {
-      if (!message.member?.permissions.has(PermissionFlagsBits.ManageChannels)) return;
-      await message.channel.permissionOverwrites.edit(message.guild.roles.everyone, { SendMessages: false });
-      logAction(`تم قفل #${message.channel.name} بالأمر النصي.`);
-      return message.reply('تم قفل الروم.');
-    }
-
-    if (cmd === 'فك' || cmd === 'الغاء' || content === 'فتح') {
-      if (!message.member?.permissions.has(PermissionFlagsBits.ManageChannels)) return;
-      await message.channel.permissionOverwrites.edit(message.guild.roles.everyone, { SendMessages: null });
-      logAction(`تم إلغاء قفل #${message.channel.name} بالأمر النصي.`);
-      return message.reply('تم إلغاء قفل الروم.');
-    }
-
-    if (cmd === 'حذف') {
-      if (!message.member?.permissions.has(PermissionFlagsBits.ManageMessages)) return;
-      const num = Math.min(Math.max(Number(parts[1]) || 10, 1), 100);
-      const deleted = await message.channel.bulkDelete(num, true);
-      logAction(`تم حذف ${deleted.size} رسالة في #${message.channel.name} بالأمر النصي.`);
-      const replyMsg = await message.channel.send(`تم حذف ${deleted.size} رسالة.`);
-      setTimeout(() => replyMsg.delete().catch(() => {}), 3000);
-      return;
-    }
-
-    if (cmd === 'سحب') {
-      if (!message.member?.permissions.has(PermissionFlagsBits.MoveMembers)) return;
-      const target = message.mentions.members.first() || (parts[1] ? await message.guild.members.fetch(parts[1]).catch(() => null) : null);
-      const voiceTarget = message.member?.voice?.channel;
-      if (!target || !target.voice?.channel || !voiceTarget) {
-        return message.reply('تأكد من منشن العضو أو كتابة آيديه وتواجدك في روم صوتي.');
+      if (action === 'move') {
+        const vCh = voiceChannelId ? await guild.channels.fetch(voiceChannelId).catch(() => null) : null;
+        if (!vCh || vCh.type !== ChannelType.GuildVoice) {
+          return res.status(400).json({ ok: false, error: 'اختر الروم الصوتي المراد السحب إليه.' });
+        }
+        if (!member.voice?.channel) {
+          return res.status(400).json({ ok: false, error: 'العضو غير متواجد في أي روم صوتي حالياً.' });
+        }
+        await member.voice.setChannel(vCh);
+        const msg = 'تم سحب ' + member.user.tag + ' إلى ' + vCh.name + '.';
+        pushLog(state, msg);
+        return res.json({ ok: true, msg });
       }
-      await target.voice.setChannel(voiceTarget);
-      logAction(`تم سحب ${target.user.tag} إلى ${voiceTarget.name} بالأمر النصي.`);
-      return message.reply(`تم سحب ${target.user.tag} إلى ${voiceTarget.name}.`);
+
+      if (action === 'timeout') {
+        const mins = Number(minutes);
+        if (!member.moderatable || !mins || mins < 1 || mins > 40320) {
+          return res.status(400).json({ ok: false, error: 'تعذر إعطاء التايم أوت أو المدة غير صحيحة (1 - 40320).' });
+        }
+        await member.timeout(mins * 60 * 1000, cleanReason);
+        const msg = 'تم إعطاء ' + member.user.tag + ' تايم أوت لمدة ' + mins + ' دقيقة (' + cleanReason + ').';
+        pushLog(state, msg);
+        return res.json({ ok: true, msg });
+      }
+
+      if (action === 'untimeout') {
+        if (!member.moderatable) {
+          return res.status(400).json({ ok: false, error: 'تعذر إلغاء التايم أوت عن هذا العضو.' });
+        }
+        await member.timeout(null, cleanReason || 'إلغاء التايم أوت');
+        const msg = 'تم إلغاء التايم أوت عن ' + member.user.tag + '.';
+        pushLog(state, msg);
+        return res.json({ ok: true, msg });
+      }
+
+      if (action === 'kick') {
+        if (!member.kickable) return res.status(400).json({ ok: false, error: 'تعذر طرد هذا العضو.' });
+        await member.kick(cleanReason);
+        const msg = 'تم طرد ' + member.user.tag + ' (' + cleanReason + ').';
+        pushLog(state, msg);
+        return res.json({ ok: true, msg });
+      }
+
+      if (action === 'ban') {
+        if (!member.bannable) return res.status(400).json({ ok: false, error: 'تعذر حظر هذا العضو.' });
+        await member.ban({ reason: cleanReason });
+        const msg = 'تم حظر ' + member.user.tag + ' (' + cleanReason + ').';
+        pushLog(state, msg);
+        return res.json({ ok: true, msg });
+      }
+
+      return res.status(400).json({ ok: false, error: 'إجراء غير معروف.' });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'فشل تنفيذ الإجراء.' });
     }
-  } catch (err) {
-    console.error('Text command error:', err);
-  }
-});
+  });
 
-registerDashboard(client, state);
+  app.get('/', (req, res) => {
+    const guild = client.guilds.cache.first();
+    const statusText = client.user ? 'متصل (' + esc(client.user.tag) + ')' : 'جاري التشغيل...';
 
-client.login(TOKEN).catch((err) => {
-  console.error('Bot login failed:', err);
-  process.exit(1);
-});
-      
+    const textChList = guild
+      ? guild.channels.cache
+          .filter((c) => c.type === ChannelType.GuildText)
+          .map((c) => ({ id: c.id, name: c.name }))
+      : [];
+
+    const voiceChList = guild
+      ? guild.channels.cache
+          .filter((c) => c.type === ChannelType.GuildVoice)
+          .map((c) => ({ id: c.id, name: c.name }))
+      : [];
+
+    const roleList = guild
+      ? guild.roles.cache
+          .filter((r) => !r.managed && r.id !== guild.id)
+          .map((r) => ({ id: r.id, name: r.name }))
+      : [];
+
+    const avgRating =
+      state.ratings.length > 0
+        ? (state.ratings.reduce((acc, item) => acc + Number(item.stars || 0), 0) / state.ratings.length).toFixed(1)
+        : '0.0';
+
+    const ticketChOpts =
+      '<option value="">الروم الحالي عند استخدام الأمر</option>' +
+      textChList
+        .map((c) => '<option value="' + esc(c.id) + '" ' + (c.id === state.cfg.channelId ? 'selected' : '') + '>#' + esc(c.name) + '</option>')
+        .join('');
+
+    const welcomeChOpts =
+      '<option value="">تلقائي (روم النظام أو أول روم كتابي)</option>' +
+      textChList
+        .map((c) => '<option value="' + esc(c.id) + '" ' + (c.id === state.cfg.welcomeChannelId ? 'selected' : '') + '>#' + esc(c.name) + '</option>')
+        .join('');
+
+    const sendChOpts = textChList
+      .map((c) => '<option value="' + esc(c.id) + '">#' + esc(c.name) + '</option>')
+      .join('');
+
+    const voiceOpts =
+      '<option value="">اختر روم صوتي...</option>' +
+      voiceChList.map((c) => '<option value="' + esc(c.id) + '">🔊 ' + esc(c.name) + '</option>').join('');
+
+    const rateChOpts =
+      '<option value="">حفظ داخل لوحة التحكم فقط</option>' +
+      textChList.map((c) => '<option value="' + esc(c.id) + '">#' + esc(c.name) + '</option>').join('');
+
+    const roleOpts =
+      '<option value="">بدون منشن رتبة</option>' +
+      roleList
+        .map((r) => '<option value="' + esc(r.id) + '" ' + (r.id === state.cfg.roleId ? 'selected' : '') + '>@' + esc(r.name) + '</option>')
+        .join('');
+
+    const ratingsHtml =
+      state.ratings.length === 0
+        ? '<div class="empty">لا توجد تقييمات حتى الآن.</div>'
+        : state.ratings
+            .map(
+              (r) =>
+                '<div class="item"><div class="item-top"><b>' +
+                '⭐'.repeat(Number(r.stars) || 1) +
+                ' (' +
+                esc(r.stars) +
+                '/5)</b><span>' +
+                esc(r.time) +
+                '</span></div><p>' +
+                esc(r.comment) +
+                '</p><small>بواسطة: ' +
+                esc(r.by) +
+                '</small></div>'
+            )
+            .join('');
+
+    const logsHtml =
+      state.modLogs.length === 0
+        ? '<div class="empty">لا توجد سجلات إدارية حتى الآن.</div>'
+        : state.modLogs.map((l) => '<div class="log-row">' + esc(l) + '</div>').join('');
+
+    const html = [
+      '<!DOCTYPE html>',
+      '<html lang="ar" dir="rtl">',
+      '<head>',
+      '<meta charset="UTF-8" />',
+      '<meta name="viewport" content="width=device-width,initial-scale=1.0" />',
+      '<title>لوحة التحكم المتطورة</title>',
+      '<style>',
+      ':root{--bg:#070b14;--card:#0f172a;--border:#1e293b;--text:#f8fafc;--muted:#94a3b8;--accent:#3b82f6;--accent-hover:#2563eb;--danger:#dc2626;--warn:#d97706}',
+      '*{box-sizing:border-box}',
+      'body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:radial-gradient(circle at top right,#111c36 0%,var(--bg) 55%);color:var(--text);min-height:100vh}',
+      '.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:rgba(15,23,42,0.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}',
+      '.top-right{display:flex;align-items:center;gap:12px}',
+      '.dots-btn{width:42px;height:42px;border-radius:12px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:22px;cursor:pointer;display:flex;align-items:center;justify-content:center}',
+      '.dots-btn:hover{background:var(--accent);border-color:var(--accent)}',
+      '.title{margin:0;font-size:16px;font-weight:800}',
+      '.sub{font-size:12px;color:var(--muted)}',
+      '.top-actions{display:flex;align-items:center;gap:8px}',
+      '.pill{background:rgba(59,130,246,0.14);color:#93c5fd;border:1px solid rgba(59,130,246,0.35);padding:6px 11px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}',
+      '.refresh-btn{background:#1e293b;color:#e2e8f0;border:1px solid #334155;padding:7px 11px;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer}',
+      '.backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:40}',
+      '.backdrop.open{display:block}',
+      '.sidebar{position:fixed;top:0;right:-290px;width:280px;height:100%;background:var(--card);border-left:1px solid var(--border);z-index:50;padding:18px 14px;transition:right .22s ease;display:flex;flex-direction:column;gap:8px}',
+      '.sidebar.open{right:0}',
+      '.side-head{display:flex;align-items:center;justify-content:space-between;padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:6px}',
+      '.close-btn{background:#1e293b;color:#cbd5e1;border:0;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700}',
+      '.nav-btn{width:100%;padding:12px 14px;border-radius:11px;border:1px solid transparent;background:transparent;color:#cbd5e1;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:space-between}',
+      '.nav-btn:hover{background:#1e293b;color:#fff}',
+      '.nav-btn.active{background:var(--accent);color:#fff;border-color:#60a5fa}',
+      '.container{max-width:880px;margin:0 auto;padding:16px}',
+      '.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}',
+      '@media(max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}}',
+      '.stat{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px;text-align:center}',
+      '.stat span{font-size:12px;color:var(--muted);display:block}',
+      '.stat b{font-size:18px;color:#60a5fa;margin-top:4px;display:block}',
+      '.panel{display:none}',
+      '.panel.active{display:block}',
+      '.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:14px}',
+      '.card h3{margin:0 0 10px;font-size:16px;font-weight:800}',
+      '.hint{font-size:12px;color:var(--muted);margin-top:4px}',
+      'label{display:block;margin-top:11px;font-size:13px;color:#cbd5e1;font-weight:600}',
+      'input,select,textarea{width:100%;padding:10px 12px;margin-top:6px;border-radius:10px;border:1px solid #334155;background:var(--bg);color:#fff;font-size:14px;font-family:inherit}',
+      '.grid-2,.grid-3{display:grid;grid-template-columns:1fr;gap:10px}',
+      '@media(min-width:640px){.grid-2{grid-template-columns:repeat(2,1fr)}.grid-3{grid-template-columns:repeat(3,1fr)}}',
+      '.btn{margin-top:12px;width:100%;padding:11px 14px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:800;font-size:14px;cursor:pointer}',
+      '.btn:hover{background:var(--accent-hover)}',
+      '.btn-secondary{background:#1e293b;border:1px solid #334155}',
+      '.btn-warn{background:var(--warn)}',
+      '.btn-danger{background:var(--danger)}',
+      '.msg{margin-top:8px;font-size:13px;font-weight:700;min-height:18px}',
+      '.item{background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:11px 13px;margin-top:8px}',
+      '.item-top{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}',
+      '.item p{margin:6px 0 4px;font-size:14px;color:#f8fafc}',
+      '.item small{color:#60a5fa}',
+      '.log-row{background:var(--bg);border-right:3px solid var(--accent);padding:8px 11px;border-radius:8px;margin-top:7px;font-size:13px;color:#e2e8f0}',
+      '.empty{color:var(--muted);font-size:13px;padding:8px 0}',
+      '</style>',
+      '</head>',
+      '<body>',
+      '<header class="topbar"><div class="top-right"><button type="button" class="dots-btn" onclick="toggleMenu()">⋮</button><div><h1 class="title">لوحة تحكم البوت</h1><div class="sub" id="botStatus">' + statusText + '</div></div></div><div class="top-actions"><span class="pill" id="pingPill">Ping: ' + (client.ws.ping || 0) + 'ms</span><button type="button" class="refresh-btn" onclick="refreshData(true)">تحديث</button></div></header>',
+      '<div id="backdrop" class="backdrop" onclick="closeMenu()"></div>',
+      '<aside id="sidebar" class="sidebar">',
+      '<div class="side-head"><b>القوائم الرئيسية</b><button type="button" class="close-btn" onclick="closeMenu()">✕</button></div>',
+      '<button type="button" id="nav-tickets" class="nav-btn active" onclick="switchTab(\'tickets\')"><span>قائمة التكتات</span><span>🎫</span></button>',
+      '<button type="button" id="nav-ratings" class="nav-btn" onclick="switchTab(\'ratings\')"><span>قائمة التقييم</span><span>⭐</span></button>',
+      '<button type="button" id="nav-mod" class="nav-btn" onclick="switchTab(\'mod\')"><span>قائمة الإدارة</span><span>🛡️</span>
