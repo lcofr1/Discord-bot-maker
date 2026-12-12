@@ -4,345 +4,337 @@ const {
   Client,
   GatewayIntentBits,
   Events,
+  SlashCommandBuilder,
   REST,
   Routes,
-  SlashCommandBuilder,
-  PermissionFlagsBits,
   EmbedBuilder,
-  AttachmentBuilder,
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  ChannelType
+  PermissionFlagsBits,
 } = require('discord.js');
 
-const TOKEN = process.env.DISCORD_TOKEN || 'PUT_YOUR_BOT_TOKEN_HERE';
-const WELCOME_CHANNEL_ID = process.env.WELCOME_CHANNEL_ID || '';
+const app = express();
 const PORT = process.env.PORT || 3000;
+const TOKEN = process.env.DISCORD_TOKEN;
 
-let botStatus = 'Starting';
-let botTag = 'Not connected yet';
+if (!TOKEN) {
+  console.error('❌ DISCORD_TOKEN غير موجود في متغيرات البيئة.');
+  process.exit(1);
+}
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMembers
-  ]
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildMessages,
+  ],
 });
 
-function buildTicketBotCode(botName) {
-  const title = (botName || 'TicketBot').replace(/['"]/g, '');
-  return [
-    "require('dotenv').config();",
-    "const { Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType } = require('discord.js');",
-    "const TOKEN = process.env.DISCORD_TOKEN || '';",
-    "const client = new Client({ intents: [GatewayIntentBits.Guilds] });",
-    "const commands = [new SlashCommandBuilder().setName('ticket-panel').setDescription('Send ticket panel').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)].map((c) => c.toJSON());",
-    "client.once(Events.ClientReady, async (c) => {",
-    "  console.log('Ticket bot ready:', c.user.tag);",
-    "  const rest = new REST({ version: '10' }).setToken(TOKEN);",
-    "  await rest.put(Routes.applicationCommands(c.user.id), { body: commands });",
-    "});",
-    "client.on(Events.InteractionCreate, async (i) => {",
-    "  if (i.isChatInputCommand() && i.commandName === 'ticket-panel') {",
-    "    const emb = new EmbedBuilder().setColor(0x5865f2).setTitle('" + title + " Tickets').setDescription('Click to open a ticket.');",
-    "    const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('open_ticket').setLabel('Open Ticket').setStyle(ButtonStyle.Primary));",
-    "    return i.reply({ embeds: [emb], components: [row] });",
-    "  }",
-    "  if (i.isButton() && i.customId === 'open_ticket' && i.guild) {",
-    "    const oldCh = i.guild.channels.cache.find((c) => c.name === 'ticket-' + i.user.id);",
-    "    if (oldCh) return i.reply({ content: 'Open ticket: ' + oldCh.toString(), ephemeral: true });",
-    "    const ch = await i.guild.channels.create({ name: 'ticket-' + i.user.id, type: ChannelType.GuildText, permissionOverwrites: [{ id: i.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] }, { id: i.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] }, { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels] }] });",
-    "    const closeRow = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('close_ticket').setLabel('Close Ticket').setStyle(ButtonStyle.Danger));",
-    "    await ch.send({ content: 'Ticket for ' + i.user.toString(), components: [closeRow] });",
-    "    return i.reply({ content: 'Created ' + ch.toString(), ephemeral: true });",
-    "  }",
-    "  if (i.isButton() && i.customId === 'close_ticket' && i.channel) {",
-    "    await i.reply('Closing...');",
-    "    setTimeout(() => { i.channel.delete().catch(() => {}); }, 1500);",
-    "  }",
-    "});",
-    "client.login(TOKEN);"
-  ].join('\n');
+const BOT_TYPES = {
+  ticket: 'Ticket System (تذاكر)',
+  mod_welcome: 'Moderation + Welcome (إدارة + ترحيب)',
+  moderation: 'Moderation Only (إدارة فقط)',
+  welcome: 'Welcome Only (ترحيب فقط)',
+};
+
+function sanitizeSlug(name) {
+  const cleaned = String(name || 'custom-bot')
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+  return cleaned || 'custom-bot';
 }
 
-function buildStandardBotCode(botName, mode) {
-  const title = (botName || 'DiscordBot').replace(/['"]/g, '');
-  const mod = mode === 'both' || mode === 'mod';
-  const welcome = mode === 'both' || mode === 'welcome';
-  const intents = welcome ? 'GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers' : 'GatewayIntentBits.Guilds';
-
-  const cmds = mod
-    ? [
-        "new SlashCommandBuilder().setName('clear').setDescription('Clear messages').addIntegerOption((o)=>o.setName('amount').setDescription('1-100').setMinValue(1).setMaxValue(100).setRequired(true)).setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)",
-        "new SlashCommandBuilder().setName('lock').setDescription('Lock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)",
-        "new SlashCommandBuilder().setName('unlock').setDescription('Unlock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)",
-        "new SlashCommandBuilder().setName('timeout').setDescription('Timeout member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addIntegerOption((o)=>o.setName('minutes').setDescription('1-40320').setMinValue(1).setMaxValue(40320).setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)",
-        "new SlashCommandBuilder().setName('kick').setDescription('Kick member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.KickMembers)",
-        "new SlashCommandBuilder().setName('ban').setDescription('Ban member').addUserOption((o)=>o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o)=>o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)"
-      ].join(', ')
-    : '';
-
-  const runs = mod
-    ? [
-        "  if (i.commandName === 'clear') { const a = i.options.getInteger('amount', true); if (!i.channel || !('bulkDelete' in i.channel)) return i.reply({ content: 'Error', ephemeral: true }); const d = await i.channel.bulkDelete(a, true); return i.reply({ content: 'Deleted ' + d.size, ephemeral: true }); }",
-        "  if (i.commandName === 'lock') { if (!i.guild || !i.channel || !('permissionOverwrites' in i.channel)) return i.reply({ content: 'Error', ephemeral: true }); await i.channel.permissionOverwrites.edit(i.guild.roles.everyone, { SendMessages: false }); return i.reply('Locked'); }",
-        "  if (i.commandName === 'unlock') { if (!i.guild || !i.channel || !('permissionOverwrites' in i.channel)) return i.reply({ content: 'Error', ephemeral: true }); await i.channel.permissionOverwrites.edit(i.guild.roles.everyone, { SendMessages: null }); return i.reply('Unlocked'); }",
-        "  if (i.commandName === 'timeout') { if (!i.guild) return; const u = i.options.getUser('user', true); const m = i.options.getInteger('minutes', true); const r = i.options.getString('reason') || 'None'; const mem = await i.guild.members.fetch(u.id).catch(()=>null); if (!mem || !mem.moderatable) return i.reply({ content: 'No perm', ephemeral: true }); await mem.timeout(m*60000, r); return i.reply('Timeout ' + u.tag); }",
-        "  if (i.commandName === 'kick') { if (!i.guild) return; const u = i.options.getUser('user', true); const r = i.options.getString('reason') || 'None'; const mem = await i.guild.members.fetch(u.id).catch(()=>null); if (!mem || !mem.kickable) return i.reply({ content: 'No perm', ephemeral: true }); await mem.kick(r); return i.reply('Kicked ' + u.tag); }",
-        "  if (i.commandName === 'ban') { if (!i.guild) return; const u = i.options.getUser('user', true); const r = i.options.getString('reason') || 'None'; const mem = await i.guild.members.fetch(u.id).catch(()=>null); if (mem && !mem.bannable) return i.reply({ content: 'No perm', ephemeral: true }); await i.guild.members.ban(u.id, { reason: r }); return i.reply('Banned ' + u.tag); }"
-      ].join('\n')
-    : '';
-
-  const wel = welcome
-    ? [
-        "client.on(Events.GuildMemberAdd, async (member) => {",
-        "  if (!WELCOME_CHANNEL_ID) return;",
-        "  const ch = member.guild.channels.cache.get(WELCOME_CHANNEL_ID);",
-        "  if (!ch || !ch.isTextBased()) return;",
-        "  const emb = new EmbedBuilder().setColor(0x5865f2).setTitle('" + title + "').setDescription('Welcome ' + member.user.username);",
-        "  await ch.send({ embeds: [emb] });",
-        "});"
-      ].join('\n')
-    : '';
-
-  return [
-    "require('dotenv').config();",
-    "const { Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');",
-    "const TOKEN = process.env.DISCORD_TOKEN || '';",
-    "const WELCOME_CHANNEL_ID = process.env.WELCOME_CHANNEL_ID || '';",
-    "const client = new Client({ intents: [" + intents + "] });",
-    "const commands = [" + cmds + "].map((c) => c.toJSON());",
-    "client.once(Events.ClientReady, async (c) => {",
-    "  console.log('Bot ready:', c.user.tag);",
-    "  const rest = new REST({ version: '10' }).setToken(TOKEN);",
-    "  await rest.put(Routes.applicationCommands(c.user.id), { body: commands });",
-    "});",
-    "client.on(Events.InteractionCreate, async (i) => {",
-    "  if (!i.isChatInputCommand()) return;",
-    "  try {",
-    runs,
-    "  } catch (e) { console.error(e); }",
-    "});",
-    wel,
-    "client.login(TOKEN);"
-  ].join('\n');
+function escapeSingleQuote(str) {
+  return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
-function generateBotPackage(botName, mode) {
-  const cleanName = (botName || 'DiscordBot').trim() || 'DiscordBot';
-  const indexJs = mode === 'ticket' ? buildTicketBotCode(cleanName) : buildStandardBotCode(cleanName, mode);
-  const packageJson = JSON.stringify(
-    {
-      name: cleanName.toLowerCase().replace(/[^a-z0-9-_]/g, '-') || 'discord-bot',
-      version: '1.0.0',
-      main: 'index.js',
-      scripts: { start: 'node index.js' },
-      dependencies: { 'discord.js': '^14.16.3', dotenv: '^16.4.5' }
+function buildGeneratedFiles(botName, type) {
+  const safeName = String(botName || 'CustomBot').trim() || 'CustomBot';
+  const pkgName = sanitizeSlug(safeName);
+  const escapedName = escapeSingleQuote(safeName);
+
+  const pkgJson = {
+    name: pkgName,
+    version: '1.0.0',
+    description: `${safeName} - Generated Discord Bot`,
+    main: 'index.js',
+    scripts: {
+      start: 'node index.js',
     },
-    null,
-    2
-  );
-  const envExample = 'DISCORD_TOKEN=\nWELCOME_CHANNEL_ID=\n';
-  return { indexJs, packageJson, envExample };
+    dependencies: {
+      'discord.js': '^14.16.3',
+      dotenv: '^16.4.5',
+    },
+  };
+
+  const isTicket = type === 'ticket';
+  const isMod = type === 'mod_welcome' || type === 'moderation';
+  const isWelcome = type === 'mod_welcome' || type === 'welcome';
+
+  const lines = [
+    "require('dotenv').config();",
+    "const { Client, GatewayIntentBits, Events, SlashCommandBuilder, REST, Routes, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits } = require('discord.js');",
+    '',
+    'const TOKEN = process.env.DISCORD_TOKEN;',
+    "if (!TOKEN) { console.error('Missing DISCORD_TOKEN'); process.exit(1); }",
+    '',
+    'const client = new Client({',
+    '  intents: [',
+    '    GatewayIntentBits.Guilds,',
+    ...(isWelcome ? ['    GatewayIntentBits.GuildMembers,'] : []),
+    '  ],',
+    '});',
+    '',
+    'const commands = [',
+    ...(isTicket
+      ? [
+          "  new SlashCommandBuilder().setName('ticket').setDescription('إرسال لوحة فتح التذاكر').toJSON(),",
+        ]
+      : []),
+    ...(isMod
+      ? [
+          "  new SlashCommandBuilder().setName('ban').setDescription('حظر عضو').addUserOption((o) => o.setName('user').setDescription('العضو').setRequired(true)).addStringOption((o) => o.setName('reason').setDescription('السبب')).setDefaultMemberPermissions(PermissionFlagsBits.BanMembers).toJSON(),",
+          "  new SlashCommandBuilder().setName('kick').setDescription('طرد عضو').addUserOption((o) => o.setName('user').setDescription('العضو').setRequired(true)).addStringOption((o) => o.setName('reason').setDescription('السبب')).setDefaultMemberPermissions(PermissionFlagsBits.KickMembers).toJSON(),",
+        ]
+      : []),
+    "  new SlashCommandBuilder().setName('ping').setDescription('فحص سرعة استجابة البوت').toJSON(),",
+    '];',
+    '',
+    'client.once(Events.ClientReady, async (c) => {',
+    `  console.log('${escapedName} is online as', c.user.tag);`,
+    "  const rest = new REST({ version: '10' }).setToken(TOKEN);",
+    '  await rest.put(Routes.applicationCommands(c.user.id), { body: commands });',
+    '});',
+    '',
+    ...(isWelcome
+      ? [
+          'client.on(Events.GuildMemberAdd, async (member) => {',
+          '  const channel = member.guild.systemChannel;',
+          '  if (!channel) return;',
+          `  await channel.send('أهلاً بك يا ' + member.user.username + ' في **' + member.guild.name + '** (' + '${escapedName}' + ')');`,
+          '});',
+          '',
+        ]
+      : []),
+    'client.on(Events.InteractionCreate, async (i) => {',
+    '  if (i.isChatInputCommand()) {',
+    "    if (i.commandName === 'ping') {",
+    "      return i.reply({ content: 'Pong! ' + client.ws.ping + 'ms', ephemeral: true });",
+    '    }',
+    ...(isTicket
+      ? [
+          "    if (i.commandName === 'ticket') {",
+          "      const emb = new EmbedBuilder().setTitle('نظام التذاكر - " + escapedName + "').setDescription('اضغط على الزر لفتح تذكرة دعم جديدة').setColor(0x5865f2);",
+          "      const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('open_ticket').setLabel('فتح تذكرة').setStyle(ButtonStyle.Primary));",
+          '      return i.reply({ embeds: [emb], components: [row] });',
+          '    }',
+        ]
+      : []),
+    ...(isMod
+      ? [
+          "    if (i.commandName === 'ban') {",
+          "      const target = i.options.getMember('user');",
+          "      const reason = i.options.getString('reason') || 'لم يُذكر سبب';",
+          "      if (!target || !target.bannable) return i.reply({ content: 'لا يمكن حظر هذا العضو.', ephemeral: true });",
+          '      await target.ban({ reason });',
+          "      return i.reply({ content: 'تم حظر ' + target.user.tag + ' | السبب: ' + reason });",
+          '    }',
+          "    if (i.commandName === 'kick') {",
+          "      const target = i.options.getMember('user');",
+          "      const reason = i.options.getString('reason') || 'لم يُذكر سبب';",
+          "      if (!target || !target.kickable) return i.reply({ content: 'لا يمكن طرد هذا العضو.', ephemeral: true });",
+          '      await target.kick(reason);',
+          "      return i.reply({ content: 'تم طرد ' + target.user.tag + ' | السبب: ' + reason });",
+          '    }',
+        ]
+      : []),
+    '  }',
+    ...(isTicket
+      ? [
+          "  if (i.isButton() && i.customId === 'open_ticket') {",
+          '    const existing = i.guild.channels.cache.find((ch) => ch.name === "ticket-" + i.user.id);',
+          "    if (existing) return i.reply({ content: 'لديك تذكرة مفتوحة بالفعل: ' + existing.toString(), ephemeral: true });",
+          '    const ch = await i.guild.channels.create({',
+          '      name: "ticket-" + i.user.id,',
+          '      type: ChannelType.GuildText,',
+          '      permissionOverwrites: [',
+          '        { id: i.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },',
+          '        { id: i.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },',
+          '      ],',
+          '    });',
+          "    return i.reply({ content: 'تم إنشاء تذكرتك: ' + ch.toString(), ephemeral: true });",
+          '  }',
+        ]
+      : []),
+    '});',
+    '',
+    'client.login(TOKEN);',
+  ];
+
+  return {
+    indexJs: lines.join('\n'),
+    packageJson: JSON.stringify(pkgJson, null, 2),
+  };
 }
 
-const commands = [
-  new SlashCommandBuilder().setName('clear').setDescription('Clear messages').addIntegerOption((o) => o.setName('amount').setDescription('1-100').setMinValue(1).setMaxValue(100).setRequired(true)).setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
-  new SlashCommandBuilder().setName('lock').setDescription('Lock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
-  new SlashCommandBuilder().setName('unlock').setDescription('Unlock channel').setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
-  new SlashCommandBuilder().setName('timeout').setDescription('Timeout member').addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)).addIntegerOption((o) => o.setName('minutes').setDescription('1-40320').setMinValue(1).setMaxValue(40320).setRequired(true)).addStringOption((o) => o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
-  new SlashCommandBuilder().setName('kick').setDescription('Kick member').addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o) => o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.KickMembers),
-  new SlashCommandBuilder().setName('ban').setDescription('Ban member').addUserOption((o) => o.setName('user').setDescription('Member').setRequired(true)).addStringOption((o) => o.setName('reason').setDescription('Reason')).setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
-  new SlashCommandBuilder()
-    .setName('makebot')
-    .setDescription('Generate bot files')
-    .addStringOption((o) => o.setName('name').setDescription('Bot name').setRequired(true))
-    .addStringOption((o) =>
-      o.setName('features').setDescription('Features').setRequired(true).addChoices(
-        { name: 'Moderation + Welcome', value: 'both' },
-        { name: 'Moderation Only', value: 'mod' },
-        { name: 'Welcome Only', value: 'welcome' },
-        { name: 'Ticket System', value: 'ticket' }
+const makerCommand = new SlashCommandBuilder()
+  .setName('makebot')
+  .setDescription('توليد ملفات بوت ديسكورد (لمالك السيرفر فقط)')
+  .addStringOption((opt) =>
+    opt.setName('name').setDescription('اسم البوت الجديد').setRequired(true)
+  )
+  .addStringOption((opt) =>
+    opt
+      .setName('type')
+      .setDescription('نوع مزايا البوت')
+      .setRequired(true)
+      .addChoices(
+        { name: 'Ticket System (تذاكر)', value: 'ticket' },
+        { name: 'Moderation + Welcome (إدارة + ترحيب)', value: 'mod_welcome' },
+        { name: 'Moderation Only (إدارة فقط)', value: 'moderation' },
+        { name: 'Welcome Only (ترحيب فقط)', value: 'welcome' }
       )
-    )
-].map((c) => c.toJSON());
+  );
 
 client.once(Events.ClientReady, async (readyClient) => {
-  botStatus = 'Online';
-  botTag = readyClient.user.tag;
-  console.log('Bot ready:', readyClient.user.tag);
+  console.log(`✅ Bot Maker ready: ${readyClient.user.tag}`);
   try {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
-    await rest.put(Routes.applicationCommands(readyClient.user.id), { body: commands });
-    console.log('Slash commands registered.');
+    await rest.put(Routes.applicationCommands(readyClient.user.id), {
+      body: [makerCommand.toJSON()],
+    });
+    console.log('✅ Slash command /makebot registered.');
   } catch (err) {
-    console.error('Register error:', err.message);
+    console.error('❌ Failed to register slash command:', err);
   }
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
-  try {
-    if (interaction.commandName === 'makebot') {
-      const name = interaction.options.getString('name', true);
-      const features = interaction.options.getString('features', true);
-      const { indexJs, packageJson, envExample } = generateBotPackage(name, features);
+  if (interaction.commandName !== 'makebot') return;
 
-      await interaction.reply({
-        content: 'Generated files for ' + name,
-        files: [
-          new AttachmentBuilder(Buffer.from(indexJs, 'utf8'), { name: 'index.js' }),
-          new AttachmentBuilder(Buffer.from(packageJson, 'utf8'), { name: 'package.json' }),
-          new AttachmentBuilder(Buffer.from(envExample, 'utf8'), { name: '.env.example' })
-        ]
-      });
-      return;
-    }
-
-    if (interaction.commandName === 'clear') {
-      const amount = interaction.options.getInteger('amount', true);
-      if (!interaction.channel || !('bulkDelete' in interaction.channel)) return interaction.reply({ content: 'Cannot clear here.', ephemeral: true });
-      const deleted = await interaction.channel.bulkDelete(amount, true);
-      return interaction.reply({ content: 'Cleared ' + deleted.size + ' messages.', ephemeral: true });
-    }
-
-    if (interaction.commandName === 'lock') {
-      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) return interaction.reply({ content: 'Cannot lock here.', ephemeral: true });
-      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: false });
-      return interaction.reply('Channel locked.');
-    }
-
-    if (interaction.commandName === 'unlock') {
-      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) return interaction.reply({ content: 'Cannot unlock here.', ephemeral: true });
-      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, { SendMessages: null });
-      return interaction.reply('Channel unlocked.');
-    }
-
-    if (interaction.commandName === 'timeout') {
-      if (!interaction.guild) return;
-      const targetUser = interaction.options.getUser('user', true);
-      const minutes = interaction.options.getInteger('minutes', true);
-      const reason = interaction.options.getString('reason') || 'No reason';
-      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (!member || !member.moderatable) return interaction.reply({ content: 'Cannot timeout member.', ephemeral: true });
-      await member.timeout(minutes * 60 * 1000, reason);
-      return interaction.reply('Timed out ' + targetUser.tag + ' for ' + minutes + 'm. Reason: ' + reason);
-    }
-
-    if (interaction.commandName === 'kick') {
-      if (!interaction.guild) return;
-      const targetUser = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'No reason';
-      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (!member || !member.kickable) return interaction.reply({ content: 'Cannot kick member.', ephemeral: true });
-      await member.kick(reason);
-      return interaction.reply('Kicked ' + targetUser.tag + '. Reason: ' + reason);
-    }
-
-    if (interaction.commandName === 'ban') {
-      if (!interaction.guild) return;
-      const targetUser = interaction.options.getUser('user', true);
-      const reason = interaction.options.getString('reason') || 'No reason';
-      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-      if (member && !member.bannable) return interaction.reply({ content: 'Cannot ban member.', ephemeral: true });
-      await interaction.guild.members.ban(targetUser.id, { reason });
-      return interaction.reply('Banned ' + targetUser.tag + '. Reason: ' + reason);
-    }
-  } catch (err) {
-    console.error(err);
-    if (!interaction.replied && !interaction.deferred) {
-      await interaction.reply({ content: 'Error executing command.', ephemeral: true }).catch(() => {});
-    }
+  // التحقق الصارم: السماح لمالك السيرفر فقط
+  if (!interaction.guild || interaction.user.id !== interaction.guild.ownerId) {
+    return interaction.reply({
+      content: '❌ هذا الأمر متاح **لمالك السيرفر فقط**.',
+      ephemeral: true,
+    });
   }
-});
 
-client.on(Events.GuildMemberAdd, async (member) => {
-  if (!WELCOME_CHANNEL_ID) return;
-  const channel = member.guild.channels.cache.get(WELCOME_CHANNEL_ID);
-  if (!channel || !channel.isTextBased()) return;
+  const botName = interaction.options.getString('name', true);
+  const type = interaction.options.getString('type', true);
+  const files = buildGeneratedFiles(botName, type);
+
+  const preview = files.indexJs.slice(0, 1400);
   const embed = new EmbedBuilder()
-    .setColor(0x5865f2)
-    .setTitle('Welcome')
-    .setDescription('Welcome ' + member.user.username + '!')
-    .setThumbnail(member.user.displayAvatarURL());
-  await channel.send({ embeds: [embed] });
+    .setTitle(`تم توليد بوت: ${botName}`)
+    .setDescription(`**النوع:** ${BOT_TYPES[type] || type}\n**package.json:**\n\`\`\`json\n${files.packageJson}\n\`\`\``)
+    .addFields({
+      name: 'index.js (مقتطف)',
+      value: `\`\`\`js\n${preview}${files.indexJs.length > 1400 ? '\n// ... انسخ الكود الكامل من الداشبورد' : ''}\n\`\`\``,
+    })
+    .setColor(0x5865f2);
+
+  return interaction.reply({ embeds: [embed], ephemeral: true });
 });
-
-const app = express();
-app.use(express.json());
-
-const dashboardHtml = [
-  '<!doctype html>',
-  '<html lang="ar" dir="rtl">',
-  '<head>',
-  '<meta charset="utf-8" />',
-  '<meta name="viewport" content="width=device-width,initial-scale=1" />',
-  '<title>Bot Maker Dashboard</title>',
-  '<style>',
-  'body{font-family:sans-serif;background:#11131a;color:#f3f4f6;margin:0;padding:20px}',
-  '.box{max-width:520px;margin:auto;background:#1b1f2b;padding:20px;border-radius:12px}',
-  'input,select,button{width:100%;padding:10px;margin-top:10px;border-radius:8px;border:0;font-size:15px;box-sizing:border-box}',
-  'input,select{background:#262c3d;color:#fff}',
-  'button{background:#5865f2;color:#fff;font-weight:bold;cursor:pointer}',
-  '.status{background:#12151e;padding:12px;border-radius:8px;margin-bottom:14px;font-size:14px}',
-  'pre{background:#0e1017;padding:12px;border-radius:8px;overflow:auto;max-height:240px;font-size:12px;direction:ltr;text-align:left}',
-  '</style>',
-  '</head>',
-  '<body>',
-  '<div class="box">',
-  '<h2>لوحة تحكم صانع البوتات</h2>',
-  '<div class="status" id="statusBox">جاري تحميل الحالة...</div>',
-  '<label>اسم البوت</label>',
-  '<input id="botName" value="SupportBot" />',
-  '<label>المزايا</label>',
-  '<select id="features">',
-  '<option value="ticket">Ticket System (تذاكر)</option>',
-  '<option value="both">Moderation + Welcome</option>',
-  '<option value="mod">Moderation Only</option>',
-  '<option value="welcome">Welcome Only</option>',
-  '</select>',
-  '<button onclick="gen()">توليد الكود</button>',
-  '<h3>index.js</h3>',
-  '<pre id="outIndex"></pre>',
-  '<h3>package.json</h3>',
-  '<pre id="outPkg"></pre>',
-  '</div>',
-  '<script>',
-  'async function loadStatus(){',
-  '  const r = await fetch("/api/status");',
-  '  const s = await r.json();',
-  '  document.getElementById("statusBox").textContent = "الحالة: " + s.status + " | البوت: " + s.tag;',
-  '}',
-  'async function gen(){',
-  '  const name = document.getElementById("botName").value;',
-  '  const features = document.getElementById("features").value;',
-  '  const r = await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,features})});',
-  '  const data = await r.json();',
-  '  document.getElementById("outIndex").textContent = data.indexJs || "";',
-  '  document.getElementById("outPkg").textContent = data.packageJson || "";',
-  '}',
-  'loadStatus(); gen();',
-  '</script>',
-  '</body>',
-  '</html>'
-].join('\n');
 
 app.get('/', (req, res) => {
-  res.type('html').send(dashboardHtml);
+  const statusText = client.user
+    ? `Online | البوت: ${client.user.tag}`
+    : 'Starting...';
+
+  const initialFiles = buildGeneratedFiles('SupportBot', 'ticket');
+
+  res.type('html').send(`<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bot Maker Dashboard</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0f1117; color: #f3f4f6; padding: 18px; }
+    .container { max-width: 720px; margin: 0 auto; }
+    h1 { margin: 0 0 14px; font-size: 1.5rem; }
+    .status { background: #181b24; border: 1px solid #262b38; padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; font-size: 0.95rem; }
+    label { display: block; margin: 10px 0 6px; font-size: 0.92rem; color: #cbd5e1; }
+    input, select { width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid #2c3242; background: #181b24; color: #fff; font-size: 1rem; }
+    button { width: 100%; margin-top: 14px; padding: 12px; border: 0; border-radius: 10px; background: #5865f2; color: #fff; font-size: 1rem; font-weight: 700; cursor: pointer; }
+    button:hover { background: #4752c4; }
+    h2 { margin: 22px 0 8px; font-size: 1.1rem; }
+    pre { background: #141720; border: 1px solid #252a38; padding: 12px; border-radius: 10px; overflow-x: auto; direction: ltr; text-align: left; font-size: 0.85rem; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>لوحة تحكم صانع البوتات</h1>
+    <div class="status">الحالة: ${statusText}</div>
+
+    <label for="botName">اسم البوت</label>
+    <input id="botName" type="text" value="SupportBot" />
+
+    <label for="botType">المزايا</label>
+    <select id="botType">
+      <option value="ticket" selected>Ticket System (تذاكر)</option>
+      <option value="mod_welcome">Moderation + Welcome (إدارة + ترحيب)</option>
+      <option value="moderation">Moderation Only (إدارة فقط)</option>
+      <option value="welcome">Welcome Only (ترحيب فقط)</option>
+    </select>
+
+    <button id="generateBtn" type="button">توليد الكود</button>
+
+    <h2>index.js</h2>
+    <pre id="indexCode">${initialFiles.indexJs.replace(/</g, '&lt;')}</pre>
+
+    <h2>package.json</h2>
+    <pre id="pkgCode">${initialFiles.packageJson.replace(/</g, '&lt;')}</pre>
+  </div>
+
+  <script>
+    const templates = {
+      ticket: ${JSON.stringify(buildGeneratedFiles('__NAME__', 'ticket'))},
+      mod_welcome: ${JSON.stringify(buildGeneratedFiles('__NAME__', 'mod_welcome'))},
+      moderation: ${JSON.stringify(buildGeneratedFiles('__NAME__', 'moderation'))},
+      welcome: ${JSON.stringify(buildGeneratedFiles('__NAME__', 'welcome'))}
+    };
+
+    function slugify(name) {
+      const s = String(name || 'custom-bot').toLowerCase().replace(/[^a-z0-9-_]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+      return s || 'custom-bot';
+    }
+
+    function escapeSingle(str) {
+      return String(str || '').replace(/\\\\/g, '\\\\\\\\').replace(/'/g, "\\\\'");
+    }
+
+    function updateCodes() {
+      const rawName = (document.getElementById('botName').value || 'CustomBot').trim() || 'CustomBot';
+      const type = document.getElementById('botType').value;
+      const tpl = templates[type] || templates.ticket;
+
+      const idx = tpl.indexJs
+        .replaceAll('__NAME__', escapeSingle(rawName))
+        .replaceAll('CustomBot', escapeSingle(rawName));
+
+      const pkg = tpl.packageJson
+        .replaceAll('"custom-bot"', JSON.stringify(slugify(rawName)))
+        .replaceAll('__NAME__', rawName);
+
+      document.getElementById('indexCode').textContent = idx;
+      document.getElementById('pkgCode').textContent = pkg;
+    }
+
+    document.getElementById('generateBtn').addEventListener('click', updateCodes);
+  </script>
+</body>
+</html>`);
 });
 
-app.get('/api/status', (req, res) => {
-  res.json({ status: botStatus, tag: botTag });
-});
-
-app.post('/api/generate', (req, res) => {
-  const { name, features } = req.body || {};
-  res.json(generateBotPackage(name, features));
-});
-
-app.listen(PORT, () => {
-  console.log('Dashboard listening on port', PORT);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`🌐 Dashboard listening on port ${PORT}`);
 });
 
 client.login(TOKEN);
