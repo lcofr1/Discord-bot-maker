@@ -58,7 +58,42 @@ const commands = [
         .setMaxValue(100)
         .setRequired(true)
     )
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
+
+  new SlashCommandBuilder()
+    .setName('lock')
+    .setDescription('قفل الروم الحالي')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+
+  new SlashCommandBuilder()
+    .setName('unlock')
+    .setDescription('فتح الروم الحالي')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
+
+  new SlashCommandBuilder()
+    .setName('timeout')
+    .setDescription('إعطاء تايم أوت لعضو لمدة محددة')
+    .addUserOption((opt) =>
+      opt
+        .setName('user')
+        .setDescription('العضو المراد إعطاؤه تايم أوت')
+        .setRequired(true)
+    )
+    .addIntegerOption((opt) =>
+      opt
+        .setName('minutes')
+        .setDescription('المدة بالدقائق (من 1 إلى 40320)')
+        .setMinValue(1)
+        .setMaxValue(40320)
+        .setRequired(true)
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName('reason')
+        .setDescription('السبب (اختياري)')
+        .setRequired(false)
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
 ].map((cmd) => cmd.toJSON());
 
 client.once(Events.ClientReady, async (readyClient) => {
@@ -107,7 +142,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
             '`/server` — معلومات السيرفر الحالي',
             '`/user` — معلومات حسابك',
             '`/say` — إرسال رسالة عبر البوت',
-            '`/clear` — مسح عدد من الرسائل (من 1 إلى 100)'
+            '`/clear` — مسح عدد من الرسائل (من 1 إلى 100)',
+            '`/lock` — قفل الروم الحالي',
+            '`/unlock` — فتح الروم الحالي',
+            '`/timeout` — إعطاء تايم أوت لعضو بالدقائق'
           ].join('\n')
         );
       await interaction.reply({ embeds: [embed] });
@@ -166,6 +204,57 @@ client.on(Events.InteractionCreate, async (interaction) => {
         content: `🧹 تم مسح **${deleted.size}** رسالة بنجاح.`,
         ephemeral: true
       });
+      return;
+    }
+
+    if (interaction.commandName === 'lock') {
+      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) {
+        await interaction.reply({ content: 'لا يمكن قفل هذا الروم.', ephemeral: true });
+        return;
+      }
+      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, {
+        SendMessages: false
+      });
+      await interaction.reply('🔒 تم قفل الروم بنجاح.');
+      return;
+    }
+
+    if (interaction.commandName === 'unlock') {
+      if (!interaction.guild || !interaction.channel || !('permissionOverwrites' in interaction.channel)) {
+        await interaction.reply({ content: 'لا يمكن فتح هذا الروم.', ephemeral: true });
+        return;
+      }
+      await interaction.channel.permissionOverwrites.edit(interaction.guild.roles.everyone, {
+        SendMessages: null
+      });
+      await interaction.reply('🔓 تم فتح الروم بنجاح.');
+      return;
+    }
+
+    if (interaction.commandName === 'timeout') {
+      if (!interaction.guild) {
+        await interaction.reply({ content: 'هذا الأمر يعمل داخل السيرفرات فقط.', ephemeral: true });
+        return;
+      }
+      const targetUser = interaction.options.getUser('user', true);
+      const minutes = interaction.options.getInteger('minutes', true);
+      const reason = interaction.options.getString('reason') || 'لم يتم تحديد سبب';
+
+      const member = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+      if (!member) {
+        await interaction.reply({ content: 'لم أتمكن من العثور على هذا العضو في السيرفر.', ephemeral: true });
+        return;
+      }
+      if (!member.moderatable) {
+        await interaction.reply({
+          content: 'لا أملك صلاحية إعطاء تايم أوت لهذا العضو (تحقق من ترتيب رتبة البوت وصلاحية Moderate Members).',
+          ephemeral: true
+        });
+        return;
+      }
+
+      await member.timeout(minutes * 60 * 1000, reason);
+      await interaction.reply(`⏳ تم إعطاء **${targetUser.tag}** تايم أوت لمدة **${minutes}** دقيقة.\n📝 السبب: **${reason}**`);
     }
   } catch (err) {
     console.error('❌ خطأ أثناء تنفيذ الأمر:', err);
@@ -193,3 +282,4 @@ client.on(Events.GuildMemberAdd, async (member) => {
 });
 
 client.login(TOKEN);
+      
