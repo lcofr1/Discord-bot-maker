@@ -4,13 +4,13 @@ const crypto = require('crypto');
 const express = require('express');
 const {
   ChannelType,
-  EmbedBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
+  REST,
+  Routes,
+  SlashCommandBuilder,
 } = require('discord.js');
 
 const sessions = new Map();
+const guildConfigs = new Map();
 
 function parseCookies(req) {
   const header = req.headers.cookie || '';
@@ -50,14 +50,6 @@ function setSessionCookie(res, sid, secret) {
   );
 }
 
-function pushLog(state, text) {
-  if (!state || typeof state !== 'object') return;
-  if (!Array.isArray(state.modLogs)) state.modLogs = [];
-  const t = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  state.modLogs.unshift('[' + t + '] ' + text);
-  if (state.modLogs.length > 30) state.modLogs.pop();
-}
-
 function resolveIndexHtml() {
   const candidates = [
     path.join(__dirname, 'index.html'),
@@ -69,14 +61,69 @@ function resolveIndexHtml() {
   return null;
 }
 
+function getGuildConfig(guildId, state) {
+  if (state && state.guildConfigs && state.guildConfigs[guildId]) {
+    return state.guildConfigs[guildId];
+  }
+  if (!guildConfigs.has(guildId)) {
+    guildConfigs.set(guildId, {
+      commands: [],
+      welcomeEnabled: false,
+      welcomeChannelId: '',
+      welcomeMessage: 'أهلاً {user} نورت السيرفر!',
+    });
+  }
+  return guildConfigs.get(guildId);
+}
+
+function saveGuildConfig(guildId, cfg, state) {
+  const clean = {
+    commands: Array.isArray(cfg.commands) ? cfg.commands : [],
+    welcomeEnabled: Boolean(cfg.welcomeEnabled),
+    welcomeChannelId: String(cfg.welcomeChannelId || '').trim(),
+    welcomeMessage:
+      typeof cfg.welcomeMessage === 'string' && cfg.welcomeMessage.trim()
+        ? cfg.welcomeMessage
+        : 'أهلاً {user} نورت السيرفر!',
+  };
+  guildConfigs.set(guildId, clean);
+  if (state && typeof state === 'object') {
+    state.guildConfigs = state.guildConfigs && typeof state.guildConfigs === 'object' ? state.guildConfigs : {};
+    state.guildConfigs[guildId] = clean;
+  }
+  return clean;
+}
+
+async function deployGuildSlashCommands(client, guildId, commands) {
+  const token = process.env.DISCORD_TOKEN || process.env.TOKEN || client.token;
+  const appId = process.env.CLIENT_ID || client.application?.id || client.user?.id;
+  if (!token || !appId) {
+    throw new Error('تعذر نشر الأوامر: تأكد من توفر التوكن و CLIENT_ID.');
+  }
+
+  const built = [
+    new SlashCommandBuilder().setName('ping').setDescription('فحص سرعة استجابة البوت').toJSON(),
+    new SlashCommandBuilder().setName('help').setDescription('عرض قائمة الأوامر المتاحة').toJSON(),
+  ];
+
+  for (const cmd of commands || []) {
+    if (!cmd || !cmd.name) continue;
+    built.push(
+      new SlashCommandBuilder()
+        .setName(String(cmd.name).toLowerCase())
+        .setDescription(String(cmd.description || 'أمر مخصص').slice(0, 100))
+        .toJSON()
+    );
+  }
+
+  const rest = new REST({ version: '10' }).setToken(token);
+  await rest.put(Routes.applicationGuildCommands(appId, guildId), { body: built });
+}
+
 function registerDashboard(client, state = {}) {
   const app = express();
   const PORT = process.env.PORT || 3000;
   const SESSION_SECRET = process.env.SESSION_SECRET || 'default_dev_session_secret';
-
-  state.cfg = state.cfg && typeof state.cfg === 'object' ? state.cfg : {};
-  state.ratings = Array.isArray(state.ratings) ? state.ratings : [];
-  state.modLogs = Array.isArray(state.modLogs) ? state.modLogs : [];
 
   app.use(express.json());
 
@@ -89,7 +136,7 @@ function registerDashboard(client, state = {}) {
   });
 
   app.get('/auth/discord', (req, res) => {
-    const clientId = process.env.CLIENT_ID || client.user?.id;
+    const clientId = process.env.CLIENT_ID || client.application?.id || client.user?.id;
     const redirectUri = process.env.REDIRECT_URI;
     if (!clientId || !redirectUri) {
       return res
@@ -126,7 +173,7 @@ function registerDashboard(client, state = {}) {
         return res.status(400).send('انتهت صلاحية جلسة التحقق، أعد المحاولة.');
       }
 
-      const clientId = process.env.CLIENT_ID || client.user?.id;
+      const clientId = process.env.CLIENT_ID || client.application?.id || client.user?.id;
       const clientSecret = process.env.CLIENT_SECRET;
       const redirectUri = process.env.REDIRECT_URI;
       if (!clientId || !clientSecret || !redirectUri) {
@@ -172,14 +219,10 @@ function registerDashboard(client, state = {}) {
           id: userData.id,
           username: userData.username,
           globalName: userData.global_name || userData.username,
-          avatar: userData.avatar
-            ? `https://cdn.discordapp.com/avatars/${userData.id}/${userData.avatar}.png`
-            : null,
         },
         guilds: guildsData.map((g) => ({
           id: g.id,
           name: g.name,
-          icon: g.icon ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png` : null,
           owner: Boolean(g.owner),
           permissions: String(g.permissions || '0'),
         })),
@@ -206,248 +249,103 @@ function registerDashboard(client, state = {}) {
 
   app.get('/api/me', (req, res) => {
     const sess = getSession(req, SESSION_SECRET);
+    res.json({
+      botReady: Boolean(client.isReady ? client.isReady() : client.user),
+      user: sess ? sess.user : null,
+    });
+  });
+
+  app.get('/api/guilds', (req, res) => {
+    const sess = getSession(req, SESSION_SECRET);
     if (!sess) {
-      return res.json({ authenticated: false, user: null, guilds: [] });
+      return res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
     }
-    res.json({
-      authenticated: true,
-      user: sess.user,
-      guilds: sess.guilds,
-    });
+    const MANAGE_GUILD = 0x20n;
+    const ADMINISTRATOR = 0x8n;
+
+    const shared = (sess.guilds || [])
+      .filter((g) => {
+        const perms = BigInt(g.permissions || '0');
+        const canManage = g.owner || (perms & ADMINISTRATOR) === ADMINISTRATOR || (perms & MANAGE_GUILD) === MANAGE_GUILD;
+        return canManage && client.guilds.cache.has(g.id);
+      })
+      .map((g) => ({
+        id: g.id,
+        name: g.name,
+      }));
+
+    res.json({ guilds: shared });
   });
 
-  app.get('/api/state', (req, res) => {
-    const guild = client.guilds.cache.first();
-    const textChannels = guild
-      ? guild.channels.cache
-          .filter((c) => c.type === ChannelType.GuildText)
-          .map((c) => ({ id: c.id, name: c.name }))
-      : [];
-    const voiceChannels = guild
-      ? guild.channels.cache
-          .filter((c) => c.type === ChannelType.GuildVoice)
-          .map((c) => ({ id: c.id, name: c.name }))
-      : [];
-    const roles = guild
-      ? guild.roles.cache
-          .filter((r) => !r.managed && r.id !== guild.id)
-          .map((r) => ({ id: r.id, name: r.name }))
-      : [];
-
-    const avgRating =
-      state.ratings.length > 0
-        ? (state.ratings.reduce((acc, item) => acc + Number(item.stars || 0), 0) / state.ratings.length).toFixed(1)
-        : '0.0';
-
-    res.json({
-      online: Boolean(client.user),
-      tag: client.user ? client.user.tag : 'جاري التشغيل...',
-      ping: client.ws.ping || 0,
-      guildsCount: client.guilds.cache.size,
-      membersCount: guild ? guild.memberCount || 0 : 0,
-      avgRating,
-      textChannels,
-      voiceChannels,
-      roles,
-      cfg: state.cfg,
-      ratings: state.ratings,
-      modLogs: state.modLogs,
-    });
+  app.get('/api/config/:guildId', (req, res) => {
+    const sess = getSession(req, SESSION_SECRET);
+    if (!sess) {
+      return res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+    }
+    const { guildId } = req.params;
+    if (!client.guilds.cache.has(guildId)) {
+      return res.status(404).json({ error: 'البوت غير موجود في هذا السيرفر.' });
+    }
+    res.json(getGuildConfig(guildId, state));
   });
 
-  app.post('/api/tickets/settings', (req, res) => {
-    const b = req.body || {};
-    if (typeof b.channelId === 'string') state.cfg.channelId = b.channelId;
-    if (typeof b.roleId === 'string') state.cfg.roleId = b.roleId;
-    if (typeof b.title === 'string' && b.title.trim()) state.cfg.title = b.title.trim();
-    if (typeof b.desc === 'string' && b.desc.trim()) state.cfg.desc = b.desc.trim();
-    if (typeof b.welcome === 'string' && b.welcome.trim()) state.cfg.welcome = b.welcome.trim();
-    if (typeof b.welcomeChannelId === 'string') state.cfg.welcomeChannelId = b.welcomeChannelId;
-    if (typeof b.welcomeMsg === 'string' && b.welcomeMsg.trim()) state.cfg.welcomeMsg = b.welcomeMsg.trim();
+  app.put('/api/config/:guildId', async (req, res) => {
+    const sess = getSession(req, SESSION_SECRET);
+    if (!sess) {
+      return res.status(401).json({ error: 'يجب تسجيل الدخول أولاً.' });
+    }
+    const { guildId } = req.params;
+    if (!client.guilds.cache.has(guildId)) {
+      return res.status(404).json({ error: 'البوت غير موجود في هذا السيرفر.' });
+    }
 
-    pushLog(state, 'تم تحديث إعدادات التذاكر والترحيب من لوحة التحكم.');
-    res.json({ ok: true });
-  });
-
-  app.post('/api/tickets/deploy', async (req, res) => {
     try {
-      const guild = client.guilds.cache.first();
-      if (!guild) return res.status(400).json({ ok: false, error: 'السيرفر غير متاح.' });
-
-      const targetId = (req.body && req.body.channelId) || state.cfg.channelId;
-      const ch = targetId ? await guild.channels.fetch(targetId).catch(() => null) : null;
-      if (!ch || !ch.isTextBased()) {
-        return res.status(400).json({ ok: false, error: 'اختر روماً كتابياً صحيحاً لإرسال لوحة التذاكر.' });
-      }
-
-      const emb = new EmbedBuilder()
-        .setTitle(state.cfg.title || 'التذاكر')
-        .setDescription(state.cfg.desc || 'اضغط على الزر لفتح تذكرة جديدة.')
-        .setColor(0x5865f2);
-
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('open_ticket').setLabel('فتح تذكرة').setStyle(ButtonStyle.Primary)
-      );
-
-      await ch.send({ embeds: [emb], components: [row] });
-      pushLog(state, 'تم إرسال لوحة التذاكر في #' + ch.name + '.');
-      res.json({ ok: true, msg: 'تم إرسال لوحة التذاكر في #' + ch.name + '.' });
+      const saved = saveGuildConfig(guildId, req.body || {}, state);
+      await deployGuildSlashCommands(client, guildId, saved.commands);
+      res.json({ ok: true, config: saved });
     } catch (err) {
-      res.status(500).json({ ok: false, error: err.message || 'تعذر إرسال لوحة التذاكر.' });
+      res.status(500).json({ error: err.message || 'تعذر حفظ ونشر الإعدادات.' });
     }
   });
 
-  app.post('/api/ratings/add', async (req, res) => {
-    try {
-      const { stars, comment, channelId, by } = req.body || {};
-      const num = Number(stars);
-      if (!num || num < 1 || num > 5) {
-        return res.status(400).json({ ok: false, error: 'التقييم يجب أن يكون من 1 إلى 5.' });
-      }
+  // تشغيل أوامر Slash المخصصة و /ping و /help
+  client.on('interactionCreate', async (interaction) => {
+    if (!interaction.isChatInputCommand() || !interaction.guildId) return;
+    const cfg = getGuildConfig(interaction.guildId, state);
 
-      const cleanComment = String(comment || 'بدون تعليق').trim();
-      const cleanBy = String(by || 'لوحة التحكم').trim();
-      const entry = {
-        stars: num,
-        comment: cleanComment,
-        by: cleanBy,
-        time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-      };
+    if (interaction.commandName === 'ping') {
+      return interaction.reply({ content: `🏓 Pong! (${client.ws.ping}ms)` });
+    }
 
-      state.ratings.unshift(entry);
-      if (state.ratings.length > 40) state.ratings.pop();
+    if (interaction.commandName === 'help') {
+      const customNames = (cfg.commands || []).map((c) => `/${c.name}`);
+      const list = ['/ping', '/help', ...customNames].join(' • ');
+      return interaction.reply({ content: `📌 الأوامر المتاحة: ${list}` });
+    }
 
-      if (channelId) {
-        const ch = await client.channels.fetch(channelId).catch(() => null);
-        if (ch && ch.isTextBased()) {
-          await ch.send({
-            content: '⭐'.repeat(num) + ' **(' + num + '/5)** — ' + cleanComment + ' *(بواسطة ' + cleanBy + ')*',
-          });
-        }
-      }
-
-      pushLog(state, 'تم تسجيل تقييم (' + num + '/5) من ' + cleanBy + '.');
-      res.json({ ok: true, ratings: state.ratings });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: 'تعذر إضافة التقييم.' });
+    const found = (cfg.commands || []).find((c) => c.name === interaction.commandName);
+    if (found) {
+      return interaction.reply({ content: found.response || 'تم تنفيذ الأمر.' });
     }
   });
 
-  app.post('/api/mod/send', async (req, res) => {
+  // تشغيل رسالة الترحيب التلقائية
+  client.on('guildMemberAdd', async (member) => {
     try {
-      const { channelId, message } = req.body || {};
-      if (!channelId || !String(message || '').trim()) {
-        return res.status(400).json({ ok: false, error: 'يجب اختيار الروم وكتابة نص الرسالة.' });
-      }
-      const ch = await client.channels.fetch(channelId).catch(() => null);
-      if (!ch || !ch.isTextBased()) {
-        return res.status(400).json({ ok: false, error: 'الروم المحدد غير صالح.' });
-      }
-      await ch.send(String(message).trim());
-      pushLog(state, 'تم إرسال رسالة إلى #' + ch.name + '.');
-      res.json({ ok: true, msg: 'تم إرسال الرسالة إلى #' + ch.name + '.' });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: 'تعذر إرسال الرسالة.' });
-    }
-  });
+      const cfg = getGuildConfig(member.guild.id, state);
+      if (!cfg.welcomeEnabled || !cfg.welcomeChannelId) return;
+      const ch = await member.guild.channels.fetch(cfg.welcomeChannelId).catch(() => null);
+      if (!ch || ch.type !== ChannelType.GuildText) return;
 
-  app.post('/api/mod/action', async (req, res) => {
-    try {
-      const guild = client.guilds.cache.first();
-      if (!guild) return res.status(400).json({ ok: false, error: 'السيرفر غير موجود.' });
+      const text = (cfg.welcomeMessage || 'أهلاً {user} نورت السيرفر!')
+        .replace(/\{user\}/g, `<@${member.id}>`)
+        .replace(/\{server\}/g, member.guild.name);
 
-      const { action, userId, channelId, voiceChannelId, minutes, amount, reason } = req.body || {};
-      const cleanReason = String(reason || 'بدون سبب').trim();
-
-      if (action === 'clear') {
-        const ch = await client.channels.fetch(channelId).catch(() => null);
-        const amt = Number(amount);
-        if (!ch || !ch.bulkDelete || !amt || amt < 1 || amt > 100) {
-          return res.status(400).json({ ok: false, error: 'اختر روماً وعدد رسائل صحيح (1 - 100).' });
-        }
-        const del = await ch.bulkDelete(amt, true);
-        const msg = 'تم حذف ' + del.size + ' رسالة في #' + ch.name + '.';
-        pushLog(state, msg);
-        return res.json({ ok: true, msg });
-      }
-
-      if (action === 'lock' || action === 'unlock') {
-        const ch = await client.channels.fetch(channelId).catch(() => null);
-        if (!ch || ch.type !== ChannelType.GuildText || !ch.permissionOverwrites) {
-          return res.status(400).json({ ok: false, error: 'اختر روماً كتابياً صحيحاً.' });
-        }
-        const isLock = action === 'lock';
-        await ch.permissionOverwrites.edit(guild.roles.everyone, {
-          SendMessages: isLock ? false : null,
-        });
-        const msg = isLock ? 'تم قفل #' + ch.name + '.' : 'تم إلغاء قفل #' + ch.name + '.';
-        pushLog(state, msg);
-        return res.json({ ok: true, msg });
-      }
-
-      if (!userId) return res.status(400).json({ ok: false, error: 'يرجى إدخال آيدي العضو (User ID).' });
-      const member = await guild.members.fetch(String(userId).trim()).catch(() => null);
-      if (!member) return res.status(404).json({ ok: false, error: 'العضو غير موجود في السيرفر.' });
-
-      if (action === 'move') {
-        const vCh = voiceChannelId ? await guild.channels.fetch(voiceChannelId).catch(() => null) : null;
-        if (!vCh || vCh.type !== ChannelType.GuildVoice) {
-          return res.status(400).json({ ok: false, error: 'اختر الروم الصوتي المراد السحب إليه.' });
-        }
-        if (!member.voice?.channel) {
-          return res.status(400).json({ ok: false, error: 'العضو غير متواجد في أي روم صوتي حالياً.' });
-        }
-        await member.voice.setChannel(vCh);
-        const msg = 'تم سحب ' + member.user.tag + ' إلى ' + vCh.name + '.';
-        pushLog(state, msg);
-        return res.json({ ok: true, msg });
-      }
-
-      if (action === 'timeout') {
-        const mins = Number(minutes);
-        if (!member.moderatable || !mins || mins < 1 || mins > 40320) {
-          return res.status(400).json({ ok: false, error: 'تعذر إعطاء التايم أوت أو المدة غير صحيحة (1 - 40320).' });
-        }
-        await member.timeout(mins * 60 * 1000, cleanReason);
-        const msg = 'تم إعطاء ' + member.user.tag + ' تايم أوت لمدة ' + mins + ' دقيقة (' + cleanReason + ').';
-        pushLog(state, msg);
-        return res.json({ ok: true, msg });
-      }
-
-      if (action === 'untimeout') {
-        if (!member.moderatable) {
-          return res.status(400).json({ ok: false, error: 'تعذر إلغاء التايم أوت عن هذا العضو.' });
-        }
-        await member.timeout(null, cleanReason || 'إلغاء التايم أوت');
-        const msg = 'تم إلغاء التايم أوت عن ' + member.user.tag + '.';
-        pushLog(state, msg);
-        return res.json({ ok: true, msg });
-      }
-
-      if (action === 'kick') {
-        if (!member.kickable) return res.status(400).json({ ok: false, error: 'تعذر طرد هذا العضو.' });
-        await member.kick(cleanReason);
-        const msg = 'تم طرد ' + member.user.tag + ' (' + cleanReason + ').';
-        pushLog(state, msg);
-        return res.json({ ok: true, msg });
-      }
-
-      if (action === 'ban') {
-        if (!member.bannable) return res.status(400).json({ ok: false, error: 'تعذر حظر هذا العضو.' });
-        await member.ban({ reason: cleanReason });
-        const msg = 'تم حظر ' + member.user.tag + ' (' + cleanReason + ').';
-        pushLog(state, msg);
-        return res.json({ ok: true, msg });
-      }
-
-      return res.status(400).json({ ok: false, error: 'إجراء غير معروف.' });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: err.message || 'فشل تنفيذ الإجراء.' });
-    }
+      await ch.send(text);
+    } catch (_) {}
   });
 
   app.listen(PORT, '0.0.0.0', () => console.log('Dashboard listening on ' + PORT));
 }
 
 module.exports = { registerDashboard };
-  
