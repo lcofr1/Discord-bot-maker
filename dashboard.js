@@ -311,5 +311,17 @@ function registerDashboard(client, state = {}) {
       return res.status(404).json({ error: 'البوت غير موجود في هذا السيرفر.' });
     }
 
+    try {
+      const saved = saveGuildConfig(guildId, req.body || {}, state);
+      await deployGuildSlashCommands(client, guildId, saved.commands);
+      res.json({ ok: true, config: saved });
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'تعذر حفظ ونشر الإعدادات.' });
+    }
+  });
 
-          
+  app.listen(PORT, '0.0.0.0', () => console.log('Dashboard listening on ' + PORT));
+}
+
+module.exports = { registerDashboard, getGuildConfig };
+      
