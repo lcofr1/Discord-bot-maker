@@ -3,12 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const {
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
   ChannelType,
-  EmbedBuilder,
-  PermissionFlagsBits,
   REST,
   Routes,
   SlashCommandBuilder,
@@ -16,8 +11,6 @@ const {
 
 const sessions = new Map();
 const guildConfigs = new Map();
-const pendingSayRequests = new Map();
-const suggestionVotes = new Map();
 
 function parseCookies(req) {
   const header = req.headers.cookie || '';
@@ -115,24 +108,7 @@ async function deployGuildSlashCommands(client, guildId, commands) {
     throw new Error('تعذر نشر الأوامر: تأكد من توفر التوكن و CLIENT_ID.');
   }
 
-  const built = [
-    new SlashCommandBuilder()
-      .setName('say')
-      .setDescription('إرسال رسالة تحتاج موافقة الإدارة العليا')
-      .addStringOption((opt) =>
-        opt.setName('message').setDescription('النص المطلوب إرساله').setRequired(true)
-      )
-      .addChannelOption((opt) =>
-        opt
-          .setName('channel')
-          .setDescription('الروم المستهدف (اختياري)')
-          .addChannelTypes(ChannelType.GuildText)
-          .setRequired(false)
-      )
-      .toJSON(),
-  ];
-
-  const reserved = new Set(['say']);
+  const built = [];
 
   for (const cmd of commands || []) {
     if (!cmd || !cmd.name) continue;
@@ -140,7 +116,7 @@ async function deployGuildSlashCommands(client, guildId, commands) {
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, '')
       .slice(0, 32);
-    if (!cleanName || reserved.has(cleanName)) continue;
+    if (!cleanName) continue;
 
     built.push(
       new SlashCommandBuilder()
@@ -152,45 +128,6 @@ async function deployGuildSlashCommands(client, guildId, commands) {
 
   const rest = new REST({ version: '10' }).setToken(token);
   await rest.put(Routes.applicationGuildCommands(appId, guildId), { body: built });
-}
-
-async function findUpperAdminChannel(guild) {
-  const envChannelId = (process.env.ADMIN_REVIEW_CHANNEL_ID || '').trim();
-  if (envChannelId) {
-    const ch = await guild.channels.fetch(envChannelId).catch(() => null);
-    if (ch && ch.type === ChannelType.GuildText) return ch;
-  }
-
-  const channels = await guild.channels.fetch().catch(() => null);
-  if (!channels) return null;
-
-  const textChannels = channels.filter((c) => c && c.type === ChannelType.GuildText);
-  const namedUpper = textChannels.find((c) =>
-    /(إدارة|ادارة|عليا|upper|admin|review|اعتماد)/i.test(c.name || '')
-  );
-  if (namedUpper) return namedUpper;
-
-  return textChannels.first() || null;
-}
-
-function getSuggestionsChannelId(cfg) {
-  if (cfg && cfg.suggestionsChannelId) {
-    return String(cfg.suggestionsChannelId).trim();
-  }
-  return (process.env.SUGGESTIONS_CHANNEL_ID || '').trim();
-}
-
-function buildSuggestionVoteRow(upCount = 0, downCount = 0) {
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId('suggest_up')
-      .setLabel(`مؤيد (${upCount})`)
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId('suggest_down')
-      .setLabel(`معارض (${downCount})`)
-      .setStyle(ButtonStyle.Danger)
-  );
 }
 
 function registerDashboard(client, state = {}) {
@@ -384,220 +321,7 @@ function registerDashboard(client, state = {}) {
     }
   });
 
-  client.on('messageCreate', async (message) => {
-    try {
-      if (message.author.bot || !message.guild || !message.channel) return;
-      const cfg = getGuildConfig(message.guild.id, state);
-      if (cfg.suggestionsEnabled === false) return;
-
-      const suggestChannelId = getSuggestionsChannelId(cfg);
-      if (!suggestChannelId || message.channel.id !== suggestChannelId) return;
-
-      const suggestionText = message.content.trim();
-      if (!suggestionText) return;
-
-      await message.delete().catch(() => {});
-
-      const embed = new EmbedBuilder()
-        .setAuthor({
-          name: message.member?.displayName || message.author.username,
-          iconURL: message.author.displayAvatarURL(),
-        })
-        .setTitle('💡 اقتراح جديد')
-        .setDescription(suggestionText.slice(0, 4000))
-        .setColor(0x3b82f6)
-        .addFields(
-          { name: 'مؤيد', value: '0', inline: true },
-          { name: 'معارض', value: '0', inline: true }
-        )
-        .setTimestamp();
-
-      const sentMsg = await message.channel.send({
-        embeds: [embed],
-        components: [buildSuggestionVoteRow(0, 0)],
-      });
-
-      suggestionVotes.set(sentMsg.id, {
-        up: new Set(),
-        down: new Set(),
-      });
-    } catch (_) {}
-  });
-
-  client.on('interactionCreate', async (interaction) => {
-    if (!interaction.guild || !interaction.guildId) return;
-
-    if (interaction.isButton()) {
-      if (interaction.customId === 'suggest_up' || interaction.customId === 'suggest_down') {
-        const msgId = interaction.message.id;
-        let votes = suggestionVotes.get(msgId);
-        if (!votes) {
-          votes = { up: new Set(), down: new Set() };
-          suggestionVotes.set(msgId, votes);
-        }
-
-        const uid = interaction.user.id;
-        if (interaction.customId === 'suggest_up') {
-          if (votes.up.has(uid)) {
-            votes.up.delete(uid);
-          } else {
-            votes.up.add(uid);
-            votes.down.delete(uid);
-          }
-        } else {
-          if (votes.down.has(uid)) {
-            votes.down.delete(uid);
-          } else {
-            votes.down.add(uid);
-            votes.up.delete(uid);
-          }
-        }
-
-        const upCount = votes.up.size;
-        const downCount = votes.down.size;
-
-        const baseEmbed = EmbedBuilder.from(
-          interaction.message.embeds[0] || new EmbedBuilder().setTitle('💡 اقتراح جديد')
-        ).setFields(
-          { name: 'مؤيد', value: String(upCount), inline: true },
-          { name: 'معارض', value: String(downCount), inline: true }
-        );
-
-        return interaction.update({
-          embeds: [baseEmbed],
-          components: [buildSuggestionVoteRow(upCount, downCount)],
-        });
-      }
-
-      if (
-        interaction.customId.startsWith('say_approve:') ||
-        interaction.customId.startsWith('say_reject:')
-      ) {
-        const isUpperAdmin =
-          interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ||
-          interaction.guild.ownerId === interaction.user.id;
-
-        if (!isUpperAdmin) {
-          return interaction.reply({
-            content: '❌ هذا القرار خاص بالإدارة العليا فقط.',
-            ephemeral: true,
-          });
-        }
-
-        const [action, reqId] = interaction.customId.split(':');
-        const reqData = pendingSayRequests.get(reqId);
-        if (!reqData) {
-          return interaction.reply({
-            content: '⚠️ تم التعامل مع هذا الطلب مسبقاً أو انتهت صلاحيته.',
-            ephemeral: true,
-          });
-        }
-
-        pendingSayRequests.delete(reqId);
-
-        if (action === 'say_approve') {
-          const targetCh = await interaction.guild.channels
-            .fetch(reqData.targetChannelId)
-            .catch(() => null);
-          if (targetCh && targetCh.type === ChannelType.GuildText) {
-            await targetCh.send(reqData.message);
-          }
-
-          const approvedEmbed = EmbedBuilder.from(
-            interaction.message.embeds[0] || new EmbedBuilder()
-          )
-            .setColor(0x22c55e)
-            .setFooter({ text: `تمت الموافقة بواسطة ${interaction.user.tag}` });
-
-          return interaction.update({ embeds: [approvedEmbed], components: [] });
-        } else {
-          const rejectedEmbed = EmbedBuilder.from(
-            interaction.message.embeds[0] || new EmbedBuilder()
-          )
-            .setColor(0xef4444)
-            .setFooter({ text: `تم الرفض بواسطة ${interaction.user.tag}` });
-
-          return interaction.update({ embeds: [rejectedEmbed], components: [] });
-        }
-      }
-    }
-
-    if (!interaction.isChatInputCommand()) return;
-    const cfg = getGuildConfig(interaction.guildId, state);
-
-    if (interaction.commandName === 'say') {
-      const text = interaction.options.getString('message', true).trim();
-      const targetChannel = interaction.options.getChannel('channel') || interaction.channel;
-
-      if (!text) {
-        return interaction.reply({ content: '❌ اكتب نصاً لإرساله.', ephemeral: true });
-      }
-
-      const reviewChannel = await findUpperAdminChannel(interaction.guild);
-      if (!reviewChannel) {
-        return interaction.reply({
-          content: '❌ لم يتم العثور على روم للإدارة العليا لاعتماد الرسالة.',
-          ephemeral: true,
-        });
-      }
-
-      const reqId = crypto.randomBytes(6).toString('hex');
-      pendingSayRequests.set(reqId, {
-        message: text,
-        targetChannelId: targetChannel.id,
-      });
-
-      const embed = new EmbedBuilder()
-        .setTitle('📩 طلب إرسال رسالة (/say) بانتظار موافقة الإدارة العليا')
-        .setColor(0xf59e0b)
-        .addFields(
-          { name: 'مقدم الطلب', value: `<@${interaction.user.id}>`, inline: true },
-          { name: 'الروم المستهدف', value: `<#${targetChannel.id}>`, inline: true },
-          { name: 'محتوى الرسالة', value: text.slice(0, 1024) }
-        );
-
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`say_approve:${reqId}`)
-          .setLabel('موافقة الإدارة العليا')
-          .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-          .setCustomId(`say_reject:${reqId}`)
-          .setLabel('رفض')
-          .setStyle(ButtonStyle.Danger)
-      );
-
-      await reviewChannel.send({ embeds: [embed], components: [row] });
-
-      return interaction.reply({
-        content: `⏳ تم إرسال طلب الرسالة إلى الإدارة العليا (<#${reviewChannel.id}>) ولن تُنشر إلا بعد الموافقة.`,
-        ephemeral: true,
-      });
-    }
-
-    const found = (cfg.commands || []).find((c) => c.name === interaction.commandName);
-    if (found) {
-      return interaction.reply({ content: found.response || 'تم تنفيذ الأمر.' });
-    }
-  });
-
-  client.on('guildMemberAdd', async (member) => {
-    try {
-      const cfg = getGuildConfig(member.guild.id, state);
-      if (!cfg.welcomeEnabled || !cfg.welcomeChannelId) return;
-      const ch = await member.guild.channels.fetch(cfg.welcomeChannelId).catch(() => null);
-      if (!ch || ch.type !== ChannelType.GuildText) return;
-
-      const text = (cfg.welcomeMessage || 'أهلاً {user} نورت السيرفر!')
-        .replace(/\{user\}/g, `<@${member.id}>`)
-        .replace(/\{server\}/g, member.guild.name);
-
-      await ch.send(text);
-    } catch (_) {}
-  });
-
   app.listen(PORT, '0.0.0.0', () => console.log('Dashboard listening on ' + PORT));
 }
 
-module.exports = { registerDashboard };
-    
+module.exports = { registerDashboard, getGuildConfig };
