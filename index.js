@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const {
   Client,
   GatewayIntentBits,
@@ -18,7 +20,49 @@ const client = new Client({
   ],
 });
 
+const CONFIG_PATH = path.join(__dirname, 'suggest-config.json');
+
+function loadConfig() {
+  try {
+    if (fs.existsSync(CONFIG_PATH)) {
+      return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+    }
+  } catch (err) {
+    console.error('Failed to load suggest config:', err);
+  }
+  return {};
+}
+
+function saveConfig(data) {
+  try {
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify(data, null, 2));
+  } catch (err) {
+    console.error('Failed to save suggest config:', err);
+  }
+}
+
+const suggestChannels = loadConfig();
+
 const commands = [
+  new SlashCommandBuilder()
+    .setName('setup-suggest')
+    .setDescription('تسطيب نظام الاقتراحات وتحديد أو إنشاء روم الاقتراحات')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+    .addChannelOption((opt) =>
+      opt
+        .setName('channel')
+        .setDescription('اختر روم موجود (أو اتركه لإنشاء روم اقتراحات جديد تلقائياً)')
+        .addChannelTypes(ChannelType.GuildText)
+        .setRequired(false)
+    ),
+
+  new SlashCommandBuilder()
+    .setName('suggest')
+    .setDescription('إرسال اقتراح جديد في روم الاقتراحات المثبّت')
+    .addStringOption((opt) =>
+      opt.setName('suggestion').setDescription('اكتب اقتراحك').setRequired(true)
+    ),
+
   new SlashCommandBuilder()
     .setName('say')
     .setDescription('إرسال رسالة عبر البوت')
@@ -31,19 +75,6 @@ const commands = [
         .setName('channel')
         .setDescription('الروم المستهدف (اختياري)')
         .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-    ),
-
-  new SlashCommandBuilder()
-    .setName('suggest')
-    .setDescription('إرسال اقتراح جديد')
-    .addStringOption((opt) =>
-      opt.setName('suggestion').setDescription('اكتب اقتراحك').setRequired(true)
-    )
-    .addChannelOption((opt) =>
-      opt
-        .setName('channel')
-        .setDescription('روم الاقتراحات (اختياري)')
-        .addChannelTypes(ChannelType.GuildText)
     ),
 
   new SlashCommandBuilder()
@@ -157,120 +188,22 @@ client.on('interactionCreate', async (interaction) => {
   const { commandName, guild, channel, options, user } = interaction;
 
   try {
-    if (commandName === 'say') {
-      const text = options.getString('message', true);
-      const targetChannel = options.getChannel('channel') || channel;
-      await targetChannel.send(text);
-      await interaction.reply({ content: 'تم إرسال الرسالة.', ephemeral: true });
-      return;
-    }
+    if (commandName === 'setup-suggest') {
+      let targetChannel = options.getChannel('channel');
 
-    if (commandName === 'suggest') {
-      const suggestionText = options.getString('suggestion', true);
-      const targetChannel = options.getChannel('channel') || channel;
+      if (!targetChannel) {
+        targetChannel = await guild.channels.create({
+          name: 'الاقتراحات',
+          type: ChannelType.GuildText,
+          reason: 'تسطيب نظام الاقتراحات',
+        });
+      }
 
-      const embed = new EmbedBuilder()
-        .setTitle('اقتراح جديد')
-        .setDescription(suggestionText)
-        .setColor(0x2f483b)
-        .setFooter({ text: `بواسطة ${user.tag}` })
-        .setTimestamp();
+      suggestChannels[guild.id] = targetChannel.id;
+      saveConfig(suggestChannels);
 
-      const msg = await targetChannel.send({ embeds: [embed] });
-      await msg.react('👍').catch(() => {});
-      await msg.react('👎').catch(() => {});
-      await interaction.reply({ content: 'تم إرسال اقتراحك بنجاح.', ephemeral: true });
-      return;
-    }
-
-    if (commandName === 'lock') {
-      await channel.permissionOverwrites.edit(guild.roles.everyone, {
-        SendMessages: false,
-      });
-      await interaction.reply({ content: 'تم قفل الروم.' });
-      return;
-    }
-
-    if (commandName === 'unlock') {
-      await channel.permissionOverwrites.edit(guild.roles.everyone, {
-        SendMessages: null,
-      });
-      await interaction.reply({ content: 'تم فتح الروم.' });
-      return;
-    }
-
-    if (commandName === 'timeout') {
-      const targetUser = options.getUser('user', true);
-      const minutes = options.getInteger('minutes', true);
-      const reason = options.getString('reason') || 'بدون سبب محدد';
-      const member = await guild.members.fetch(targetUser.id);
-      await member.timeout(minutes * 60 * 1000, reason);
-      await interaction.reply({
-        content: `تم إعطاء ${targetUser.tag} تايم أوت لمدة ${minutes} دقيقة.`,
-      });
-      return;
-    }
-
-    if (commandName === 'untimeout') {
-      const targetUser = options.getUser('user', true);
-      const member = await guild.members.fetch(targetUser.id);
-      await member.timeout(null);
-      await interaction.reply({
-        content: `تم فك التايم أوت عن ${targetUser.tag}.`,
-      });
-      return;
-    }
-
-    if (commandName === 'clear') {
-      const amount = options.getInteger('amount', true);
-      const deleted = await channel.bulkDelete(amount, true);
-      await interaction.reply({
-        content: `تم حذف ${deleted.size} رسالة.`,
-        ephemeral: true,
-      });
-      return;
-    }
-
-    if (commandName === 'move') {
-      const targetUser = options.getUser('user', true);
-      const voiceChannel = options.getChannel('voice_channel', true);
-      const member = await guild.members.fetch(targetUser.id);
-      await member.voice.setChannel(voiceChannel);
-      await interaction.reply({
-        content: `تم سحب ${targetUser.tag} إلى ${voiceChannel.name}.`,
-      });
-      return;
-    }
-
-    if (commandName === 'kick') {
-      const targetUser = options.getUser('user', true);
-      const reason = options.getString('reason') || 'بدون سبب محدد';
-      const member = await guild.members.fetch(targetUser.id);
-      await member.kick(reason);
-      await interaction.reply({
-        content: `تم إخراج ${targetUser.tag} من السيرفر.`,
-      });
-    }
-  } catch (err) {
-    console.error(`Error executing /${commandName}:`, err);
-    const replyPayload = {
-      content: 'تعذر تنفيذ الأمر، تحقق من صلاحيات البوت وترتيب رتبته.',
-      ephemeral: true,
-    };
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(replyPayload).catch(() => {});
-    } else {
-      await interaction.reply(replyPayload).catch(() => {});
-    }
-  }
-});
-
-const token = process.env.DISCORD_TOKEN || process.env.TOKEN;
-if (!token) {
-  console.error('Missing DISCORD_TOKEN in environment variables.');
-  process.exit(1);
-}
-
-client.login(token).catch((err) => {
-  console.error('Discord login failed:', err.message);
-});
+      const setupEmbed = new EmbedBuilder()
+        .setTitle('نظام الاقتراحات')
+        .setDescription('هذا الروم مخصص لاستقبال اقتراحات الأعضاء عبر أمر `/suggest`.')
+        .setColor(0x
+        
