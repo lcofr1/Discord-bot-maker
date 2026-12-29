@@ -8,6 +8,27 @@ function createBaseEmbed(color = config.colors.violet) {
     .setTimestamp();
 }
 
+function createEmbed(options = {}) {
+  if (typeof options === 'string') {
+    return createBaseEmbed().setDescription(options);
+  }
+
+  const embed = createBaseEmbed(options.color || config.colors.violet);
+  if (options.title) embed.setTitle(options.title);
+  if (options.description) embed.setDescription(options.description);
+  if (options.fields) embed.addFields(options.fields);
+  if (options.thumbnail) embed.setThumbnail(options.thumbnail);
+  if (options.image) embed.setImage(options.image);
+  if (options.footer) {
+    embed.setFooter(
+      typeof options.footer === 'string'
+        ? { text: options.footer }
+        : options.footer
+    );
+  }
+  return embed;
+}
+
 function createInfoEmbed(title, description) {
   return createBaseEmbed(config.colors.lavender)
     .setTitle(title)
@@ -28,6 +49,7 @@ function createErrorEmbed(title, description) {
 
 module.exports = {
   createBaseEmbed,
+  createEmbed,
   createInfoEmbed,
   createSuccessEmbed,
   createErrorEmbed
