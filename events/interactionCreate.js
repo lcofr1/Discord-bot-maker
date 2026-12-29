@@ -14,15 +14,16 @@ module.exports = {
     } catch (error) {
       console.error(`خطأ أثناء تنفيذ الأمر /${interaction.commandName}:`, error);
 
+      const details = error?.message ? `\n\`${error.message}\`` : '';
       const errorEmbed = createErrorEmbed(
         'حدث خطأ غير متوقع',
-        'تعذر تنفيذ هذا الأمر حالياً، حاول مرة أخرى لاحقاً.'
+        `تعذر تنفيذ هذا الأمر حالياً، حاول مرة أخرى لاحقاً.${details}`
       );
 
       if (interaction.replied || interaction.deferred) {
-        await interaction.followUp({ embeds: [errorEmbed], ephemeral: true });
+        await interaction.followUp({ embeds: [errorEmbed], ephemeral: true }).catch(() => {});
       } else {
-        await interaction.reply({ embeds: [errorEmbed], ephemeral: true });
+        await interaction.reply({ embeds: [errorEmbed], ephemeral: true }).catch(() => {});
       }
     }
   }
