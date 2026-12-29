@@ -103,16 +103,59 @@ module.exports = {
         });
       }
 
-      // 4) بقية الأوامر (حظر / مسح / تحذير) إذا كانت موجودة كملفات أوامر
+      // 4) مسح رسائل (مثال: اختصار_مسح 10)
+      if (commandKey === 'clear') {
+        if (!message.member.permissions.has(PermissionFlagsBits.ManageMessages)) {
+          return message.reply({
+            embeds: [createErrorEmbed('صلاحيات ناقصة', 'تحتاج صلاحية إدارة الرسائل.')]
+          });
+        }
+
+        const count = Math.min(Math.max(parseInt(parts[1], 10) || 10, 1), 100);
+        const deleted = await message.channel.bulkDelete(count, true);
+
+        const confirm = await message.channel.send({
+          embeds: [createSuccessEmbed('تم المسح', `تم حذف \`${deleted.size}\` رسالة.`)]
+        });
+        setTimeout(() => confirm.delete().catch(() => {}), 4000);
+        return;
+      }
+
+      // 5) حظر عضو (مثال: اختصار_حظر @عضو سبب)
+      if (commandKey === 'ban') {
+        if (!message.member.permissions.has(PermissionFlagsBits.BanMembers)) {
+          return message.reply({
+            embeds: [createErrorEmbed('صلاحيات ناقصة', 'تحتاج صلاحية حظر الأعضاء.')]
+          });
+        }
+
+        const target = message.mentions.members.first();
+        const reason = parts.slice(2).join(' ') || `اختصار حظر بواسطة ${message.author.tag}`;
+
+        if (!target) {
+          return message.reply({
+            embeds: [createErrorEmbed('تنبيه', `الاستخدام: \`${firstWord} @عضو [السبب]\``)]
+          });
+        }
+
+        await target.ban({ reason });
+        return message.reply({
+          embeds: [createSuccessEmbed('تم الحظر', `تم حظر ${target.user.tag}.\nالسبب: ${reason}`)]
+        });
+      }
+
+      // 6) تحذير (تفويض إلى الأمر إن وجد)
       const cmd = client?.commands?.get(commandKey);
       if (cmd && typeof cmd.executeMessage === 'function') {
         await cmd.executeMessage(message, parts.slice(1), client);
       }
     } catch (error) {
       console.error(`خطأ أثناء تنفيذ اختصار ${commandKey}:`, error);
-      await message.reply({
-        embeds: [createErrorEmbed('حدث خطأ', `تعذر تنفيذ اختصار \`${firstWord}\`.`)
-      }).catch(() => {});
+      await message
+        .reply({
+          embeds: [createErrorEmbed('حدث خطأ', `تعذر تنفيذ اختصار \`${firstWord}\`.`)]
+        })
+        .catch(() => {});
     }
   }
 };
