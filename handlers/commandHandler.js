@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { REST, Routes } = require('discord.js');
 
 function getCommandFiles(dirPath) {
   const entries = fs.readdirSync(dirPath, { withFileTypes: true });
@@ -49,6 +50,26 @@ function loadCommands(client) {
   console.log(`تم تحميل ${loadedCount} أمر بنجاح.`);
 }
 
+async function deployCommands(client) {
+  const token = process.env.DISCORD_TOKEN;
+  const clientId = process.env.CLIENT_ID;
+  const guildId = process.env.GUILD_ID;
+
+  if (!token || !clientId) {
+    console.warn('تخطي مزامنة السلاش: ناقص DISCORD_TOKEN أو CLIENT_ID.');
+    return;
+  }
+
+  const rest = new REST({ version: '10' }).setToken(token);
+  const route = guildId
+    ? Routes.applicationGuildCommands(clientId, guildId)
+    : Routes.applicationCommands(clientId);
+
+  await rest.put(route, { body: client.slashCommands });
+  console.log(`تمت مزامنة ${client.slashCommands.length} أمر سلاش مع Discord.`);
+}
+
 module.exports = {
-  loadCommands
+  loadCommands,
+  deployCommands
 };
