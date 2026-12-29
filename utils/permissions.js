@@ -37,8 +37,13 @@ function canModerateMember(moderator, target, guild) {
   return { ok: true };
 }
 
+function canModerate(moderator, target, guild) {
+  return canModerateMember(moderator, target, guild);
+}
+
 module.exports = {
   PermissionFlagsBits,
   hasMemberPermission,
-  canModerateMember
+  canModerateMember,
+  canModerate
 };
