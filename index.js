@@ -1,7 +1,7 @@
 require('dotenv').config();
 
 const { Client, Collection, GatewayIntentBits, Partials } = require('discord.js');
-const { loadCommands } = require('./handlers/commandHandler');
+const { loadCommands, deployCommands } = require('./handlers/commandHandler');
 const { loadEvents } = require('./handlers/eventHandler');
 const config = require('./config/config');
 
@@ -25,6 +25,14 @@ client.slashCommands = [];
 
 loadCommands(client);
 loadEvents(client);
+
+client.once('ready', async () => {
+  try {
+    await deployCommands(client);
+  } catch (err) {
+    console.error('فشل مزامنة أوامر السلاش:', err);
+  }
+});
 
 process.on('unhandledRejection', (error) => {
   console.error('Unhandled Rejection:', error);
