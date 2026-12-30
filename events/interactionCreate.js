@@ -8,8 +8,10 @@ const {
   ButtonStyle
 } = require('discord.js');
 const path = require('path');
+const crypto = require('crypto');
 const { readJson, writeJson } = require('../utils/jsonManager');
 const { createSuccessEmbed, createErrorEmbed, createInfoEmbed } = require('../utils/embeds');
+const applyCmd = require('../commands/apply');
 
 const SHORTCUTS_FILE = path.resolve(process.cwd(), 'data', 'shortcuts.json');
 const SUGGEST_FILE = path.resolve(process.cwd(), 'data', 'suggestions.json');
@@ -316,17 +318,238 @@ module.exports = {
         await interaction.update({ components: [row] });
         return;
       }
-    } catch (error) {
-      console.error('InteractionCreate error:', error);
-      const payload = {
-        embeds: [createErrorEmbed('خطأ غير متوقع', 'حدث خطأ أثناء تنفيذ التفاعل.')],
-        ephemeral: true
-      };
-      if (interaction.replied || interaction.deferred) {
-        await interaction.followUp(payload).catch(() => {});
-      } else {
-        await interaction.reply(payload).catch(() => {});
+
+      // 8) حفظ صفحات الأسئلة أثناء التسطيب (/apply-setup)
+      if (interaction.isModalSubmit() && interaction.customId.startsWith('apply_setup_modal:')) {
+        const [, setupId, pageStr] = interaction.customId.split(':');
+        const page = Number(pageStr);
+        const allData = readJson(applyCmd.APPLY_FILE, {});
+        const guildData = allData[interaction.guildId];
+        const draft = guildData?.setupDrafts?.[setupId];
+
+        if (!draft) {
+          return interaction.reply({
+            embeds: [createErrorEmbed('انتهت الجلسة', 'تعذر العثور على مسودة التسطيب، أعد تشغيل /apply-setup.')],
+            ephemeral: true
+          });
+        }
+
+        const startIdx = page * applyCmd.QUESTIONS_PER_PAGE;
+        const count = Math.min(applyCmd.QUESTIONS_PER_PAGE, draft.totalQuestions - startIdx);
+
+        for (let i = 0; i < count; i++) {
+          const qText = interaction.fields.getTextInputValue(`q_${i}`).trim();
+          draft.questions[startIdx + i] = qText;
+        }
+
+        const nextStart = startIdx + count;
+        writeJson(applyCmd.APPLY_FILE, allData);
+
+        if (nextStart < draft.totalQuestions) {
+          const nextPage = page + 1;
+          const nextCount = Math.min(applyCmd.QUESTIONS_PER_PAGE, draft.totalQuestions - nextStart);
+          const row = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+              .setCustomId(`apply_setup_next:${setupId}:${nextPage}`)
+              .setLabel(`متابعة إدخال الأسئلة (${nextStart + 1} - ${nextStart + nextCount})`)
+              .setStyle(ButtonStyle.Primary)
+          );
+
+          return interaction.reply({
+            embeds: [
+              createInfoEmbed(
+                'إكمال إعداد الأسئلة',
+                `تم حفظ ${nextStart} من أصل ${draft.totalQuestions} سؤال. اضغط الزر للمتابعة.`
+              )
+            ],
+            components: [row],
+            ephemeral: true
+          });
+        }
+
+        const panelChannel = await interaction.guild.channels.fetch(draft.panelChannelId).catch(() => null);
+        if (!panelChannel) {
+          return interaction.reply({
+            embeds: [createErrorEmbed('خطأ', 'تعذر الوصول إلى روم اللوحة.')],
+            ephemeral: true
+          });
+        }
+
+        const config = {
+          title: draft.title,
+          description: draft.description,
+          image: draft.image,
+          acceptRoleId: draft.acceptRoleId,
+          panelChannelId: draft.panelChannelId,
+          logChannelId: draft.logChannelId,
+          questions: draft.questions,
+          isOpen: true,
+          panelMessageId: null
+        };
+
+        const sentPanel = await panelChannel.send({
+          embeds: [applyCmd.buildPanelEmbed(config)],
+          components: [applyCmd.buildPanelButtons(true)]
+        });
+
+        config.panelMessageId = sentPanel.id;
+        guildData.config = config;
+        delete guildData.setupDrafts[setupId];
+        allData[interaction.guildId] = guildData;
+        writeJson(applyCmd.APPLY_FILE, allData);
+
+        return interaction.reply({
+          embeds: [
+            createSuccessEmbed(
+              'تم نشر لوحة التقديم',
+              `تم إعداد **${config.title}** بـ **${config.questions.length}** سؤال ونشرها في ${panelChannel}.`
+            )
+          ],
+          ephemeral: true
+        });
       }
-    }
-  }
-};
+
+      // 9) فتح صفحة الأسئلة التالية أثناء التسطيب
+      if (interaction.isButton() && interaction.customId.startsWith('apply_setup_next:')) {
+        const [, setupId, pageStr] = interaction.customId.split(':');
+        const page = Number(pageStr);
+        const allData = readJson(applyCmd.APPLY_FILE, {});
+        const draft = allData[interaction.guildId]?.setupDrafts?.[setupId];
+
+        if (!draft) {
+          return interaction.reply({
+            embeds: [createErrorEmbed('انتهت الجلسة', 'مسودة التسطيب غير متوفرة.')],
+            ephemeral: true
+          });
+        }
+
+        const startIdx = page * applyCmd.QUESTIONS_PER_PAGE;
+        const count = Math.min(applyCmd.QUESTIONS_PER_PAGE, draft.totalQuestions - startIdx);
+        const modal = applyCmd.buildQuestionsModal(
+          `apply_setup_modal:${setupId}:${page}`,
+          `إعداد الأسئلة (${startIdx + 1} - ${startIdx + count})`,
+          Array.from({ length: count }),
+          startIdx,
+          true
+        );
+
+        return await interaction.showModal(modal);
+      }
+
+      // 10) بدء التقديم من اللوحة (منع التكرار + فتح الصفحة 1)
+      if (interaction.isButton() && interaction.customId === 'apply_start') {
+        const allData = readJson(applyCmd.APPLY_FILE, {});
+        const guildData = allData[interaction.guildId];
+        const config = guildData?.config;
+
+        if (!config || !config.isOpen) {
+          return interaction.reply({
+            embeds: [createErrorEmbed('مغلق', 'التقديم مغلق حالياً.')],
+            ephemeral: true
+          });
+        }
+
+        const items = guildData.items || {};
+        const hasPending = Object.values(items).some(
+          (app) => app.userId === interaction.user.id && app.status === 'pending'
+        );
+        if (hasPending) {
+          return interaction.reply({
+            embeds: [createErrorEmbed('طلب قيد المراجعة', 'لديك تقديم سابق لم يُبتّ فيه بعد.')],
+            ephemeral: true
+          });
+        }
+
+        if (!guildData.drafts) guildData.drafts = {};
+        guildData.drafts[interaction.user.id] = {
+          answers: [],
+          updatedAt: Date.now()
+        };
+        writeJson(applyCmd.APPLY_FILE, allData);
+
+        const slice = config.questions.slice(0, applyCmd.QUESTIONS_PER_PAGE);
+        const modal = applyCmd.buildQuestionsModal(
+          'apply_user_modal:0',
+          config.title,
+          slice,
+          0,
+          false
+        );
+
+        return await interaction.showModal(modal);
+      }
+
+      // 11) حفظ إجابات العضو صفحة بصفحة وإرسال الطلب عند الاكتمال
+      if (interaction.isModalSubmit() && interaction.customId.startsWith('apply_user_modal:')) {
+        const page = Number(interaction.customId.split(':')[1]);
+        const allData = readJson(applyCmd.APPLY_FILE, {});
+        const guildData = allData[interaction.guildId];
+        const config = guildData?.config;
+
+        if (!config || !guildData?.drafts?.[interaction.user.id]) {
+          return interaction.reply({
+            embeds: [createErrorEmbed('انتهت الجلسة', 'أعد الضغط على زر بدء التقديم.')],
+            ephemeral: true
+          });
+        }
+
+        const draft = guildData.drafts[interaction.user.id];
+        const startIdx = page * applyCmd.QUESTIONS_PER_PAGE;
+        const slice = config.questions.slice(startIdx, startIdx + applyCmd.QUESTIONS_PER_PAGE);
+
+        for (let i = 0; i < slice.length; i++) {
+          draft.answers[startIdx + i] = interaction.fields.getTextInputValue(`q_${i}`).trim();
+        }
+
+        const nextStart = startIdx + slice.length;
+        writeJson(applyCmd.APPLY_FILE, allData);
+
+        if (nextStart < config.questions.length) {
+          const nextPage = page + 1;
+          const row = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+              .setCustomId(`apply_user_next:${nextPage}`)
+              .setLabel(`متابعة الأسئلة (صفحة ${nextPage + 1})`)
+              .setStyle(ButtonStyle.Primary)
+          );
+
+          return interaction.reply({
+            embeds: [
+              createInfoEmbed(
+                'إكمال التقديم',
+                `تم حفظ ${nextStart} من أصل ${config.questions.length} إجابة. اضغط الزر لإكمال باقي الأسئلة.`
+              )
+            ],
+            components: [row],
+            ephemeral: true
+          });
+        }
+
+        const appId = crypto.randomBytes(4).toString('hex');
+        const logChannel = await interaction.guild.channels.fetch(config.logChannelId).catch(() => null);
+        if (!logChannel) {
+          return interaction.reply({
+            embeds: [createErrorEmbed('خطأ', 'تعذر الوصول إلى لوق التقديم.')],
+            ephemeral: true
+          });
+        }
+
+        const qaLines = config.questions.map(
+          (q, idx) => `**${idx + 1}. ${q}**\n${draft.answers[idx] || '—'}`
+        );
+
+        const logEmbed = createInfoEmbed(
+          `تقديم جديد — ${config.title}`,
+          `**المتقدم:** ${interaction.user} (\`${interaction.user.id}\`)\n**الحالة:** قيد المراجعة\n\n${qaLines.join('\n\n')}`.slice(0, 4000)
+        );
+
+        const logMessage = await logChannel.send({
+          embeds: [logEmbed],
+          components: [applyCmd.buildReviewButtons(appId, false)]
+        });
+
+        if (!guildData.items) guildData.items = {};
+        guildData.items[appId] = {
+          userId: interaction.user.id,
+          status: 'pending',
+ 
