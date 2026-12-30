@@ -1,0 +1,72 @@
+const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
+const { readJson, writeJson } = require('../utils/jsonManager');
+const { createSuccessEmbed, createErrorEmbed } = require('../utils/embeds');
+const { APPLY_FILE, buildPanelEmbed, buildPanelButtons } = require('./apply');
+
+module.exports = {
+  data: new SlashCommandBuilder()
+    .setName('apply-toggle')
+    .setDescription('فتح أو إغلاق التقديم مؤقتاً')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addStringOption((opt) =>
+      opt
+        .setName('state')
+        .setDescription('اختر الحالة')
+        .setRequired(true)
+        .addChoices(
+          { name: 'فتح التقديم', value: 'open' },
+          { name: 'إغلاق التقديم', value: 'close' }
+        )
+    ),
+
+  async execute(interaction) {
+    if (!interaction.guildId) {
+      return interaction.reply({
+        embeds: [createErrorEmbed('خطأ', 'هذا الأمر يعمل داخل السيرفرات فقط.')],
+        ephemeral: true
+      });
+    }
+
+    const state = interaction.options.getString('state');
+    const allData = readJson(APPLY_FILE, {});
+    const guildData = allData[interaction.guildId];
+
+    if (!guildData?.config) {
+      return interaction.reply({
+        embeds: [createErrorEmbed('غير مُعد', 'قم بتسطيب لوحة التقديم أولاً عبر `/apply-setup`.')],
+        ephemeral: true
+      });
+    }
+
+    const isOpen = state === 'open';
+    guildData.config.isOpen = isOpen;
+    allData[interaction.guildId] = guildData;
+    writeJson(APPLY_FILE, allData);
+
+    const ch = await interaction.guild.channels.fetch(guildData.config.panelChannelId).catch(() => null);
+    const msg = ch && guildData.config.panelMessageId
+      ? await ch.messages.fetch(guildData.config.panelMessageId).catch(() => null)
+      : null;
+
+    if (msg) {
+      await msg
+        .edit({
+          embeds: [buildPanelEmbed(guildData.config)],
+          components: [buildPanelButtons(isOpen)]
+        })
+        .catch(() => {});
+    }
+
+    return interaction.reply({
+      embeds: [
+        createSuccessEmbed(
+          'تم التحديث',
+          isOpen
+            ? 'تم **فتح** التقديم وتحديث اللوحة.'
+            : 'تم **إغلاق** التقديم مؤقتاً وتحديث اللوحة.'
+        )
+      ],
+      ephemeral: true
+    });
+  }
+};
