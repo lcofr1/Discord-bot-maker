@@ -72,7 +72,7 @@ const activeApplicants = new Set();
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('apply')
-    .setDescription('نظام التقديم (مثل Appy) في الخاص مع اللوقات')
+    .setDescription('نظام تقديم (أسلوب Appy) في الخاص مع لوقات القبول والرفض')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((sub) =>
       sub
@@ -81,7 +81,7 @@ module.exports = {
         .addChannelOption((opt) =>
           opt
             .setName('review_channel')
-            .setDescription('قناة لوق اللوحات (استقبال الطلبات الجديدة)')
+            .setDescription('قناة لوق اللوحات (المراجعة)')
             .addChannelTypes(ChannelType.GuildText)
             .setRequired(true)
         )
@@ -111,10 +111,7 @@ module.exports = {
         .setName('addquestion')
         .setDescription('إضافة سؤال جديد لنموذج التقديم')
         .addStringOption((opt) =>
-          opt
-            .setName('question')
-            .setDescription('نص السؤال')
-            .setRequired(true)
+          opt.setName('question').setDescription('نص السؤال').setRequired(true)
         )
     )
     .addSubcommand((sub) =>
@@ -130,25 +127,17 @@ module.exports = {
         )
     )
     .addSubcommand((sub) =>
-      sub
-        .setName('questions')
-        .setDescription('عرض الأسئلة الحالية وإعدادات القنوات')
+      sub.setName('questions').setDescription('عرض الأسئلة الحالية وإعدادات القنوات')
     )
     .addSubcommand((sub) =>
       sub
         .setName('panel')
         .setDescription('إرسال لوحة التقديم في القناة الحالية')
         .addStringOption((opt) =>
-          opt
-            .setName('title')
-            .setDescription('عنوان اللوحة (اختياري)')
-            .setRequired(false)
+          opt.setName('title').setDescription('عنوان اللوحة').setRequired(false)
         )
         .addStringOption((opt) =>
-          opt
-            .setName('description')
-            .setDescription('وصف اللوحة (اختياري)')
-            .setRequired(false)
+          opt.setName('description').setDescription('وصف اللوحة').setRequired(false)
         )
     ),
 
@@ -169,17 +158,20 @@ module.exports = {
         cfg.acceptRole = acceptRole ? acceptRole.id : null;
       });
 
-      const embed = createSuccessEmbed(
-        'تم حفظ إعدادات التقديم',
-        [
-          `**لوق اللوحات (المراجعة):** ${reviewChannel}`,
-          `**لوق القبول:** ${acceptChannel}`,
-          `**لوق الرفض:** ${rejectChannel}`,
-          `**رتبة القبول:** ${acceptRole ? acceptRole : 'غير محددة'}`
-        ].join('\n')
-      );
-
-      return interaction.reply({ embeds: [embed], ephemeral: true });
+      return interaction.reply({
+        embeds: [
+          createSuccessEmbed(
+            'تم حفظ إعدادات التقديم',
+            [
+              `**لوق اللوحات:** ${reviewChannel}`,
+              `**لوق القبول:** ${acceptChannel}`,
+              `**لوق الرفض:** ${rejectChannel}`,
+              `**رتبة القبول:** ${acceptRole ? acceptRole : 'غير محددة'}`
+            ].join('\n')
+          )
+        ],
+        ephemeral: true
+      });
     }
 
     if (sub === 'addquestion') {
@@ -205,7 +197,9 @@ module.exports = {
 
       if (num > cfg.questions.length) {
         return interaction.reply({
-          embeds: [createErrorEmbed('رقم غير صحيح', `عدد الأسئلة الحالي هو **${cfg.questions.length}** فقط.`)],
+          embeds: [
+            createErrorEmbed('رقم غير صحيح', `عدد الأسئلة الحالي هو **${cfg.questions.length}** فقط.`)
+          ],
           ephemeral: true
         });
       }
@@ -216,9 +210,7 @@ module.exports = {
       });
 
       return interaction.reply({
-        embeds: [
-          createSuccessEmbed('تم حذف السؤال', `تم حذف السؤال رقم **${num}**:\n${removed}`)
-        ],
+        embeds: [createSuccessEmbed('تم حذف السؤال', `تم حذف السؤال رقم **${num}**:\n${removed}`)],
         ephemeral: true
       });
     }
@@ -229,18 +221,21 @@ module.exports = {
         ? cfg.questions.map((q, i) => `**${i + 1}.** ${q}`).join('\n')
         : 'لا توجد أسئلة مضافة بعد. استخدم `/apply addquestion`.';
 
-      const info = [
-        `**لوق اللوحات:** ${cfg.reviewChannel ? `<#${cfg.reviewChannel}>` : 'غير محدد'}`,
-        `**لوق القبول:** ${cfg.acceptChannel ? `<#${cfg.acceptChannel}>` : 'غير محدد'}`,
-        `**لوق الرفض:** ${cfg.rejectChannel ? `<#${cfg.rejectChannel}>` : 'غير محدد'}`,
-        `**رتبة القبول:** ${cfg.acceptRole ? `<@&${cfg.acceptRole}>` : 'غير محددة'}`,
-        '',
-        '**الأسئلة الحالية:**',
-        qList
-      ].join('\n');
-
       return interaction.reply({
-        embeds: [createInfoEmbed('إعدادات وأسئلة التقديم', info)],
+        embeds: [
+          createInfoEmbed(
+            'إعدادات وأسئلة التقديم',
+            [
+              `**لوق اللوحات:** ${cfg.reviewChannel ? `<#${cfg.reviewChannel}>` : 'غير محدد'}`,
+              `**لوق القبول:** ${cfg.acceptChannel ? `<#${cfg.acceptChannel}>` : 'غير محدد'}`,
+              `**لوق الرفض:** ${cfg.rejectChannel ? `<#${cfg.rejectChannel}>` : 'غير محدد'}`,
+              `**رتبة القبول:** ${cfg.acceptRole ? `<@&${cfg.acceptRole}>` : 'غير محددة'}`,
+              '',
+              '**الأسئلة الحالية:**',
+              qList
+            ].join('\n')
+          )
+        ],
         ephemeral: true
       });
     }
@@ -257,22 +252,24 @@ module.exports = {
 
       if (cfg.questions.length === 0) {
         return interaction.reply({
-          embeds: [createErrorEmbed('لا توجد أسئلة', 'أضف سؤالاً واحداً على الأقل باستخدام `/apply addquestion`.')],
+          embeds: [
+            createErrorEmbed('لا توجد أسئلة', 'أضف سؤالاً واحداً على الأقل باستخدام `/apply addquestion`.')
+          ],
           ephemeral: true
         });
       }
 
-      const title = interaction.options.getString('title') || 'نظام التقديم';
+      const title = interaction.options.getString('title') || `تقديم ${interaction.guild.name}`;
       const description =
         interaction.options.getString('description') ||
-        'اضغط على الزر بالأسفل لبدء التقديم.\nستصلك الأسئلة في الرسائل الخاصة (DM)، تأكد أن الخاص مفتوح.';
+        'اضغط على زر **تقديم** لبدء التقديم في الخاص.\nتأكد من فتح الرسائل الخاصة (DM).';
 
-      const button = new ButtonBuilder()
-        .setCustomId('apply_start')
-        .setLabel('تقديم')
-        .setStyle(ButtonStyle.Secondary);
-
-      const row = new ActionRowBuilder().addComponents(button);
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('apply_start')
+          .setLabel('تقديم')
+          .setStyle(ButtonStyle.Secondary)
+      );
 
       await interaction.channel.send({
         embeds: [createInfoEmbed(title, description)],
@@ -287,6 +284,7 @@ module.exports = {
   },
 
   async handleComponent(interaction) {
+    // 1. بدء التقديم في الخاص
     if (interaction.isButton() && interaction.customId === 'apply_start') {
       const guildId = interaction.guild.id;
       const userId = interaction.user.id;
@@ -302,7 +300,7 @@ module.exports = {
       const key = `${guildId}_${userId}`;
       if (activeApplicants.has(key)) {
         return interaction.reply({
-          embeds: [createErrorEmbed('طلب مفتوح', 'لديك تقديم شغال حالياً في الخاص، أكمله أولاً.')],
+          embeds: [createErrorEmbed('طلب مفتوح', 'لديك تقديم شغال حالياً في الخاص، أكمله أو ألغِه.')],
           ephemeral: true
         });
       }
@@ -310,17 +308,30 @@ module.exports = {
       let dmChannel;
       try {
         dmChannel = await interaction.user.createDM();
+        const cancelRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId(`apply_cancel_${guildId}_${userId}`)
+            .setLabel('إلغاء التقديم')
+            .setStyle(ButtonStyle.Danger)
+        );
+
         await dmChannel.send({
           embeds: [
             createInfoEmbed(
               `بدء التقديم في ${interaction.guild.name}`,
-              `عدد الأسئلة: **${cfg.questions.length}**\nأجب عن كل سؤال برسالة عادية.\nاكتب **إلغاء** في أي وقت لإلغاء التقديم.`
+              `عدد الأسئلة: **${cfg.questions.length}**\nأجب عن كل سؤال برسالة واحدة، أو اضغط **إلغاء التقديم**.`
             )
-          ]
+          ],
+          components: [cancelRow]
         });
       } catch {
         return interaction.reply({
-          embeds: [createErrorEmbed('الخاص مغلق', 'يرجى فتح الرسائل الخاصة (DM) في إعدادات الديسكورد ثم المحاولة مرة أخرى.')],
+          embeds: [
+            createErrorEmbed(
+              'الخاص مغلق',
+              'افتح الرسائل الخاصة (DM) في إعدادات الديسكورد ثم جرّب مرة أخرى.'
+            )
+          ],
           ephemeral: true
         });
       }
@@ -328,7 +339,7 @@ module.exports = {
       activeApplicants.add(key);
 
       await interaction.reply({
-        embeds: [createSuccessEmbed('تم إرسال الأسئلة', 'تم فتح التقديم في الخاص، تفقد رسائلك الآن.')],
+        embeds: [createSuccessEmbed('تم فتح التقديم', 'تفقد رسائلك الخاصة الآن.')],
         ephemeral: true
       });
 
@@ -337,23 +348,34 @@ module.exports = {
 
       try {
         for (let i = 0; i < cfg.questions.length; i++) {
+          if (!activeApplicants.has(key)) {
+            cancelled = true;
+            break;
+          }
+
           await dmChannel.send({
             embeds: [createInfoEmbed(`السؤال ${i + 1} / ${cfg.questions.length}`, cfg.questions[i])]
           });
 
           const collected = await dmChannel.awaitMessages({
-            filter: (m) => m.author.id === userId,
+            filter: (m) => m.author.id === userId && m.content.trim().length > 0,
             max: 1,
             time: 5 * 60 * 1000,
             errors: ['time']
           });
 
-          const answerText = collected.first().content.trim();
-          if (answerText === 'إلغاء' || answerText.toLowerCase() === 'cancel') {
+          if (!activeApplicants.has(key)) {
             cancelled = true;
-            await dmChannel.send({
-              embeds: [createErrorEmbed('تم الإلغاء', 'تم إلغاء تقديمك.')]
-            });
+            break;
+          }
+
+          const answerText = collected.first().content.trim();
+          const normalized = answerText.replace(/\s+/g, '').toLowerCase();
+          if (normalized === 'إلغاء' || normalized === 'الغاء' || normalized === 'cancel') {
+            cancelled = true;
+            await dmChannel
+              .send({ embeds: [createErrorEmbed('تم الإلغاء', 'تم إلغاء تقديمك بنجاح.')] })
+              .catch(() => {});
             break;
           }
 
@@ -363,9 +385,9 @@ module.exports = {
         if (!cancelled) {
           const reviewChannel = interaction.guild.channels.cache.get(cfg.reviewChannel);
           if (!reviewChannel) {
-            await dmChannel.send({
-              embeds: [createErrorEmbed('خطأ', 'تعذر العثور على قناة المراجعة، تواصل مع الإدارة.')]
-            });
+            await dmChannel
+              .send({ embeds: [createErrorEmbed('خطأ', 'تعذر العثور على قناة لوق اللوحات.')] })
+              .catch(() => {});
           } else {
             const fieldsText = answers
               .map((item, idx) => `**${idx + 1}. ${item.question}**\n${item.answer}`)
@@ -389,15 +411,23 @@ module.exports = {
             );
 
             await reviewChannel.send({ embeds: [reviewEmbed], components: [buttons] });
-            await dmChannel.send({
-              embeds: [createSuccessEmbed('تم إرسال طلبك', 'تم استلام إجاباتك وإرسالها للإدارة للمراجعة.')]
-            });
+            await dmChannel
+              .send({
+                embeds: [createSuccessEmbed('تم إرسال طلبك', 'تم إرسال إجاباتك إلى لوق اللوحات للمراجعة.')]
+              })
+              .catch(() => {});
           }
         }
       } catch {
-        await dmChannel.send({
-          embeds: [createErrorEmbed('انتهى الوقت', 'انتهى وقت الإجابة (5 دقائق للسؤال). يمكنك إعادة التقديم من السيرفر.')]
-        }).catch(() => {});
+        if (activeApplicants.has(key)) {
+          await dmChannel
+            .send({
+              embeds: [
+                createErrorEmbed('انتهى الوقت', 'انتهى وقت الإجابة (5 دقائق). يمكنك إعادة التقديم من اللوحة.')
+              ]
+            })
+            .catch(() => {});
+        }
       } finally {
         activeApplicants.delete(key);
       }
@@ -405,6 +435,28 @@ module.exports = {
       return true;
     }
 
+    // 2. زر إلغاء التقديم في الخاص
+    if (interaction.isButton() && interaction.customId.startsWith('apply_cancel_')) {
+      const parts = interaction.customId.split('_');
+      const guildId = parts[2];
+      const userId = parts[3];
+
+      if (interaction.user.id !== userId) {
+        return interaction.reply({
+          embeds: [createErrorEmbed('غير مسموح', 'هذا الزر خاص بصاحب التقديم فقط.')],
+          ephemeral: true
+        });
+      }
+
+      activeApplicants.delete(`${guildId}_${userId}`);
+      await interaction.message.edit({ components: [] }).catch(() => {});
+      return interaction.reply({
+        embeds: [createErrorEmbed('تم الإلغاء', 'تم إلغاء تقديمك بنجاح.')],
+        ephemeral: true
+      });
+    }
+
+    // 3. قبول الطلب
     if (interaction.isButton() && interaction.customId.startsWith('apply_accept_')) {
       if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
         return interaction.reply({
@@ -415,7 +467,6 @@ module.exports = {
 
       const applicantId = interaction.customId.replace('apply_accept_', '');
       const cfg = getGuildConfig(interaction.guild.id);
-
       const member = await interaction.guild.members.fetch(applicantId).catch(() => null);
 
       if (member && cfg.acceptRole) {
@@ -423,14 +474,16 @@ module.exports = {
       }
 
       if (member) {
-        await member.send({
-          embeds: [
-            createSuccessEmbed(
-              `تم قبول طلبك في ${interaction.guild.name}`,
-              `مبروك! تمت مراجعة تقديمك وقبوله بواسطة ${interaction.user}.`
-            )
-          ]
-        }).catch(() => {});
+        await member
+          .send({
+            embeds: [
+              createSuccessEmbed(
+                `مبروك! تم قبولك في تقديم ${interaction.guild.name}`,
+                `تم قبول طلبك في سيرفر **${interaction.guild.name}** بواسطة ${interaction.user}.`
+              )
+            ]
+          })
+          .catch(() => {});
       }
 
       const oldEmbed = interaction.message.embeds[0];
@@ -451,6 +504,7 @@ module.exports = {
       });
     }
 
+    // 4. رفض الطلب (فتح Modal السبب)
     if (interaction.isButton() && interaction.customId.startsWith('apply_reject_')) {
       if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
         return interaction.reply({
@@ -460,7 +514,6 @@ module.exports = {
       }
 
       const applicantId = interaction.customId.replace('apply_reject_', '');
-
       const modal = new ModalBuilder()
         .setCustomId(`apply_reject_modal_${applicantId}_${interaction.message.id}`)
         .setTitle('سبب رفض الطلب');
@@ -476,6 +529,7 @@ module.exports = {
       return interaction.showModal(modal);
     }
 
+    // 5. إرسال سبب الرفض
     if (interaction.isModalSubmit() && interaction.customId.startsWith('apply_reject_modal_')) {
       const parts = interaction.customId.split('_');
       const applicantId = parts[3];
@@ -485,14 +539,16 @@ module.exports = {
 
       const member = await interaction.guild.members.fetch(applicantId).catch(() => null);
       if (member) {
-        await member.send({
-          embeds: [
-            createErrorEmbed(
-              `تم رفض طلبك في ${interaction.guild.name}`,
-              `نعتذر، تم رفض تقديمك بواسطة ${interaction.user}.\n**السبب:** ${reason}`
-            )
-          ]
-        }).catch(() => {});
+        await member
+          .send({
+            embeds: [
+              createErrorEmbed(
+                `تم رفض طلبك في ${interaction.guild.name}`,
+                `نعتذر، تم رفض تقديمك بواسطة ${interaction.user}.\n**السبب:** ${reason}`
+              )
+            ]
+          })
+          .catch(() => {});
       }
 
       const reviewMsg = await interaction.channel.messages.fetch(messageId).catch(() => null);
