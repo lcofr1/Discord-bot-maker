@@ -51,7 +51,8 @@ module.exports = {
     const prize = interaction.options.getString('prize').trim();
     const minutes = interaction.options.getInteger('minutes');
     const winnersCount = interaction.options.getInteger('winners') || 1;
-    const endTime = Math.floor((Date.now() + minutes * 60 * 1000) / 1000);
+    const durationMs = minutes * 60 * 1000;
+    const endTime = Math.floor((Date.now() + durationMs) / 1000);
 
     const participants = new Set();
 
@@ -80,76 +81,85 @@ module.exports = {
     });
 
     const collector = message.createMessageComponentCollector({
-      time: minutes * 60 * 1000
+      time: durationMs
     });
 
     collector.on('collect', async (i) => {
-      if (participants.has(i.user.id)) {
-        participants.delete(i.user.id);
-        await i.reply({
-          content: 'تم إلغاء مشاركتك في الجيف أواي.',
-          ephemeral: true
-        });
-      } else {
-        participants.add(i.user.id);
-        await i.reply({
-          content: 'تم تسجيل مشاركتك بنجاح! بالتوفيق.',
-          ephemeral: true
-        });
-      }
+      try {
+        if (participants.has(i.user.id)) {
+          participants.delete(i.user.id);
+          await i.reply({
+            content: 'تم إلغاء مشاركتك في الجيف أواي.',
+            ephemeral: true
+          });
+        } else {
+          participants.add(i.user.id);
+          await i.reply({
+            content: 'تم تسجيل مشاركتك بنجاح! بالتوفيق.',
+            ephemeral: true
+          });
+        }
 
-      const updatedButton = ButtonBuilder.from(joinButton).setLabel(
-        `مشاركة (${participants.size})`
-      );
-      await message.edit({
-        components: [new ActionRowBuilder().addComponents(updatedButton)]
-      });
+        const updatedButton = ButtonBuilder.from(joinButton).setLabel(
+          `مشاركة (${participants.size})`
+        );
+        await message.edit({
+          components: [new ActionRowBuilder().addComponents(updatedButton)]
+        });
+      } catch (err) {
+        console.error('خطأ أثناء تحديث المشاركة في الجيف أواي:', err);
+      }
     });
 
     collector.on('end', async () => {
-      const disabledButton = ButtonBuilder.from(joinButton)
-        .setDisabled(true)
-        .setLabel(`انتهى (${participants.size} مشارك)`);
+      try {
+        const disabledButton = ButtonBuilder.from(joinButton)
+          .setDisabled(true)
+          .setLabel(`انتهى (${participants.size} مشارك)`);
 
-      const entries = Array.from(participants);
+        const entries = Array.from(participants);
 
-      if (entries.length === 0) {
-        const noWinnerEmbed = createEmbed(
+        if (entries.length === 0) {
+          const noWinnerEmbed = createEmbed(
+            `🎉 انتهى الجيف أواي: ${prize}`,
+            'لم يشارك أحد في هذه الهدية.'
+          );
+          await message.edit({
+            embeds: [noWinnerEmbed],
+            components: [new ActionRowBuilder().addComponents(disabledButton)]
+          });
+          return;
+        }
+
+        const winners = [];
+        const pool = [...entries];
+        const count = Math.min(winnersCount, pool.length);
+
+        for (let i = 0; i < count; i++) {
+          const index = Math.floor(Math.random() * pool.length);
+          winners.push(`<@${pool.splice(index, 1)[0]}>`);
+        }
+
+        const endEmbed = createEmbed(
           `🎉 انتهى الجيف أواي: ${prize}`,
-          'لم يشارك أحد في هذه الهدية.'
+          [
+            `**الجائزة:** ${prize}`,
+            `**الفائز/ين:** ${winners.join('، ')}`,
+            `**إجمالي المشاركين:** ${participants.size}`
+          ].join('\n')
         );
-        return message.edit({
-          embeds: [noWinnerEmbed],
+
+        await message.edit({
+          embeds: [endEmbed],
           components: [new ActionRowBuilder().addComponents(disabledButton)]
         });
+
+        await interaction.followUp({
+          content: `مبروك ${winners.join('، ')}! فزتم بـ **${prize}**.`
+        });
+      } catch (err) {
+        console.error('خطأ عند إنهاء الجيف أواي:', err);
       }
-
-      const winners = [];
-      const pool = [...entries];
-      const count = Math.min(winnersCount, pool.length);
-
-      for (let i = 0; i < count; i++) {
-        const index = Math.floor(Math.random() * pool.length);
-        winners.push(`<@${pool.splice(index, 1)[0]}>`);
-      }
-
-      const endEmbed = createEmbed(
-        `🎉 انتهى الجيف أواي: ${prize}`,
-        [
-          `**الجائزة:** ${prize}`,
-          `**الفائز/ين:** ${winners.join('، ')}`,
-          `**إجمالي المشاركين:** ${participants.size}`
-        ].join('\n')
-      );
-
-      await message.edit({
-        embeds: [endEmbed],
-        components: [new ActionRowBuilder().addComponents(disabledButton)]
-      });
-
-      await interaction.followUp({
-        content: `مبروك ${winners.join('، ')}! فزتم بـ **${prize}**.`
-      });
     });
   }
 };
