@@ -3,13 +3,16 @@ const {
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
-  ActionRowBuilder
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle
 } = require('discord.js');
 const path = require('path');
 const { readJson, writeJson } = require('../utils/jsonManager');
 const { createSuccessEmbed, createErrorEmbed, createInfoEmbed } = require('../utils/embeds');
 
 const SHORTCUTS_FILE = path.resolve(process.cwd(), 'data', 'shortcuts.json');
+const SUGGEST_FILE = path.resolve(process.cwd(), 'data', 'suggestions.json');
 
 const COMMAND_LABELS = {
   timeout: 'تايم',
@@ -265,6 +268,53 @@ module.exports = {
           ],
           ephemeral: true
         });
+      }
+
+      // 7) أزرار التصويت على الاقتراح (موافق / معترض)
+      if (interaction.isButton() && interaction.customId.startsWith('sug_vote:')) {
+        const [, id, voteType] = interaction.customId.split(':');
+        const allSuggest = readJson(SUGGEST_FILE, {});
+        const item = allSuggest[interaction.guildId]?.items?.[id];
+
+        if (!item) {
+          return interaction.reply({
+            embeds: [createErrorEmbed('غير متوفر', 'تعذر العثور على بيانات هذا الاقتراح.')],
+            ephemeral: true
+          });
+        }
+
+        const userId = interaction.user.id;
+        item.upvotes = Array.isArray(item.upvotes) ? item.upvotes : [];
+        item.downvotes = Array.isArray(item.downvotes) ? item.downvotes : [];
+
+        const hadUp = item.upvotes.includes(userId);
+        const hadDown = item.downvotes.includes(userId);
+
+        item.upvotes = item.upvotes.filter((u) => u !== userId);
+        item.downvotes = item.downvotes.filter((u) => u !== userId);
+
+        if (voteType === 'up' && !hadUp) {
+          item.upvotes.push(userId);
+        } else if (voteType === 'down' && !hadDown) {
+          item.downvotes.push(userId);
+        }
+
+        allSuggest[interaction.guildId].items[id] = item;
+        writeJson(SUGGEST_FILE, allSuggest);
+
+        const row = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId(`sug_vote:${id}:up`)
+            .setLabel(`موافق (${item.upvotes.length})`)
+            .setStyle(ButtonStyle.Success),
+          new ButtonBuilder()
+            .setCustomId(`sug_vote:${id}:down`)
+            .setLabel(`معترض (${item.downvotes.length})`)
+            .setStyle(ButtonStyle.Danger)
+        );
+
+        await interaction.update({ components: [row] });
+        return;
       }
     } catch (error) {
       console.error('InteractionCreate error:', error);
