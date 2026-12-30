@@ -18,62 +18,110 @@ const {
 } = require('../utils/embeds');
 
 const DATA_PATH = path.resolve(process.cwd(), 'data', 'applications.json');
+const SUBMISSIONS_PATH = path.resolve(process.cwd(), 'data', 'apply_submissions.json');
 
-function loadData() {
-  if (!fs.existsSync(DATA_PATH)) {
-    fs.mkdirSync(path.dirname(DATA_PATH), { recursive: true });
-    fs.writeFileSync(DATA_PATH, JSON.stringify({}, null, 2), 'utf8');
-  }
-  try {
-    return JSON.parse(fs.readFileSync(DATA_PATH, 'utf8'));
-  } catch {
-    return {};
+function ensureJsonFile(filePath, fallback) {
+  if (!fs.existsSync(filePath)) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(fallback, null, 2), 'utf8');
   }
 }
 
-function saveData(data) {
-  fs.mkdirSync(path.dirname(DATA_PATH), { recursive: true });
-  fs.writeFileSync(DATA_PATH, JSON.stringify(data, null, 2), 'utf8');
+function loadJson(filePath, fallback) {
+  ensureJsonFile(filePath, fallback);
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJson(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
 }
 
 function getGuildConfig(guildId) {
-  const data = loadData();
+  const data = loadJson(DATA_PATH, {});
   if (!data[guildId]) {
     data[guildId] = {
       reviewChannel: null,
       acceptChannel: null,
       rejectChannel: null,
       acceptRole: null,
-      questions: []
+      questions: [],
+      isOpen: true,
+      cooldownHours: 72,
+      panelChannelId: null,
+      panelMessageId: null,
+      panelTitle: null,
+      panelDescription: null
     };
-    saveData(data);
+    saveJson(DATA_PATH, data);
   }
   return data[guildId];
 }
 
 function updateGuildConfig(guildId, updater) {
-  const data = loadData();
-  if (!data[guildId]) {
-    data[guildId] = {
-      reviewChannel: null,
-      acceptChannel: null,
-      rejectChannel: null,
-      acceptRole: null,
-      questions: []
-    };
-  }
-  updater(data[guildId]);
-  saveData(data);
-  return data[guildId];
+  const data = loadJson(DATA_PATH, {});
+  const cfg = getGuildConfig(guildId);
+  updater(cfg);
+  data[guildId] = cfg;
+  saveJson(DATA_PATH, data);
+  return cfg;
 }
 
-// تخزين الجلسات النشطة في الذاكرة (مع مراجع للمُجمّع لسهولة الإلغاء)
+function setSubmissionStatus(guildId, userId, statusObj) {
+  const data = loadJson(SUBMISSIONS_PATH, {});
+  data[`${guildId}_${userId}`] = {
+    ...statusObj,
+    updatedAt: Date.now()
+  };
+  saveJson(SUBMISSIONS_PATH, data);
+}
+
+function getSubmissionStatus(guildId, userId) {
+  const data = loadJson(SUBMISSIONS_PATH, {});
+  return data[`${guildId}_${userId}`] || null;
+}
+
+function buildProgressBar(current, total) {
+  const size = 8;
+  const filled = Math.min(size, Math.max(0, Math.round((current / total) * size)));
+  return `[${'▓'.repeat(filled)}${'░'.repeat(size - filled)}] ${current} / ${total}`;
+}
+
+function formatRemaining(ms) {
+  const totalMinutes = Math.ceil(ms / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return `${days} يوم و ${remHours} ساعة`;
+  }
+  if (hours > 0) return `${hours} ساعة و ${minutes} دقيقة`;
+  return `${minutes} دقيقة`;
+}
+
+function buildPanelComponents(isOpen) {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('apply_start')
+        .setLabel(isOpen ? 'تقديم' : 'التقديم مغلق')
+        .setStyle(isOpen ? ButtonStyle.Secondary : ButtonStyle.Danger)
+        .setDisabled(!isOpen)
+    )
+  ];
+}
+
 const activeSessions = new Map();
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('apply')
-    .setDescription('نظام تقديم (مثل Appy) بأسئلة رسائل في الخاص مع لوقات القبول والرفض')
+    .setDescription('نظام تقديم SOVA (رسائل في الخاص + مقابلة + كولداون + حالة)')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((sub) =>
       sub
@@ -140,6 +188,25 @@ module.exports = {
         .addStringOption((opt) =>
           opt.setName('description').setDescription('وصف اللوحة').setRequired(false)
         )
+    )
+    .addSubcommand((sub) =>
+      sub.setName('toggle').setDescription('فتح أو إغلاق التقديم وتحديث اللوحة تلقائياً')
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName('cooldown')
+        .setDescription('تحديد مدة الانتظار بعد الرفض بالساعات')
+        .addIntegerOption((opt) =>
+          opt
+            .setName('hours')
+            .setDescription('عدد الساعات (0 لإلغاء الكولداون)')
+            .setRequired(true)
+            .setMinValue(0)
+            .setMaxValue(720)
+        )
+    )
+    .addSubcommand((sub) =>
+      sub.setName('status').setDescription('فحص حالة طلب تقديمك الحالي')
     ),
 
   async execute(interaction) {
@@ -227,6 +294,8 @@ module.exports = {
           createInfoEmbed(
             'إعدادات وأسئلة التقديم',
             [
+              `**الحالة:** ${cfg.isOpen ? 'مفتوح' : 'مغلق'}`,
+              `**مدة الكولداون:** ${cfg.cooldownHours || 0} ساعة`,
               `**لوق اللوحات:** ${cfg.reviewChannel ? `<#${cfg.reviewChannel}>` : 'غير محدد'}`,
               `**لوق القبول:** ${cfg.acceptChannel ? `<#${cfg.acceptChannel}>` : 'غير محدد'}`,
               `**لوق الرفض:** ${cfg.rejectChannel ? `<#${cfg.rejectChannel}>` : 'غير محدد'}`,
@@ -265,16 +334,16 @@ module.exports = {
         interaction.options.getString('description') ||
         'اضغط على زر **تقديم** لبدء التقديم في الخاص.\nتأكد من فتح الرسائل الخاصة (DM).';
 
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId('apply_start')
-          .setLabel('تقديم')
-          .setStyle(ButtonStyle.Secondary)
-      );
-
-      await interaction.channel.send({
+      const panelMsg = await interaction.channel.send({
         embeds: [createInfoEmbed(title, description)],
-        components: [row]
+        components: buildPanelComponents(cfg.isOpen)
+      });
+
+      updateGuildConfig(guildId, (c) => {
+        c.panelChannelId = interaction.channel.id;
+        c.panelMessageId = panelMsg.id;
+        c.panelTitle = title;
+        c.panelDescription = description;
       });
 
       return interaction.reply({
@@ -282,20 +351,122 @@ module.exports = {
         ephemeral: true
       });
     }
-  },
 
+    if (sub === 'toggle') {
+      const cfg = updateGuildConfig(guildId, (c) => {
+        c.isOpen = !c.isOpen;
+      });
+
+      if (cfg.panelChannelId && cfg.panelMessageId) {
+        const panelCh = interaction.guild.channels.cache.get(cfg.panelChannelId);
+        const panelMsg = await panelCh?.messages.fetch(cfg.panelMessageId).catch(() => null);
+        if (panelMsg) {
+          const desc = cfg.isOpen
+            ? cfg.panelDescription || 'اضغط على زر **تقديم** لبدء التقديم في الخاص.'
+            : `${cfg.panelDescription || 'لوحة التقديم'}\n\n**التقديم مغلق مؤقتاً.**`;
+          await panelMsg
+            .edit({
+              embeds: [createInfoEmbed(cfg.panelTitle || `تقديم ${interaction.guild.name}`, desc)],
+              components: buildPanelComponents(cfg.isOpen)
+            })
+            .catch(() => {});
+        }
+      }
+
+      return interaction.reply({
+        embeds: [
+          createSuccessEmbed(
+            'تم تحديث الحالة',
+            `التقديم الآن: **${cfg.isOpen ? 'مفتوح' : 'مغلق'}**.`
+          )
+        ],
+        ephemeral: true
+      });
+    }
+
+    if (sub === 'cooldown') {
+      const hours = interaction.options.getInteger('hours');
+      updateGuildConfig(guildId, (c) => {
+        c.cooldownHours = hours;
+      });
+
+      return interaction.reply({
+        embeds: [
+          createSuccessEmbed(
+            'تم تحديث الكولداون',
+            hours === 0
+              ? 'تم إلغاء مدة الانتظار بعد الرفض.'
+              : `تم ضبط مدة الانتظار بعد الرفض على **${hours} ساعة**.`
+          )
+        ],
+        ephemeral: true
+      });
+    }
+
+    if (sub === 'status') {
+      const subStatus = getSubmissionStatus(guildId, interaction.user.id);
+      if (!subStatus) {
+        return interaction.reply({
+          embeds: [createInfoEmbed('حالة التقديم', 'لا يوجد لديك طلب تقديم مسجل حالياً.')],
+          ephemeral: true
+        });
+      }
+
+      const lines = [
+        `**الحالة:** ${subStatus.status}`,
+        subStatus.reason ? `**السبب:** ${subStatus.reason}` : null,
+        subStatus.byTag ? `**بواسطة:** ${subStatus.byTag}` : null
+      ].filter(Boolean);
+
+      return interaction.reply({
+        embeds: [createInfoEmbed('حالة طلبك', lines.join('\n'))],
+        ephemeral: true
+      });
+    }
+  },
   async handleComponent(interaction) {
-    // 1. بدء التقديم في الخاص (رسائل نصية سؤال وراء سؤال)
+    // 1. بدء التقديم في الخاص (رسائل نصية سؤال وراء سؤال + شريط تقدم)
     if (interaction.isButton() && interaction.customId === 'apply_start') {
       const guildId = interaction.guild.id;
       const userId = interaction.user.id;
       const cfg = getGuildConfig(guildId);
+
+      if (!cfg.isOpen) {
+        return interaction.reply({
+          embeds: [createErrorEmbed('التقديم مغلق', 'التقديم مغلق حالياً من الإدارة.')],
+          ephemeral: true
+        });
+      }
 
       if (!cfg.reviewChannel || cfg.questions.length === 0) {
         return interaction.reply({
           embeds: [createErrorEmbed('التقديم غير جاهز', 'الإدارة لم تكمل إعداد التقديم بعد.')],
           ephemeral: true
         });
+      }
+
+      const prev = getSubmissionStatus(guildId, userId);
+      if (prev?.status === 'قيد المراجعة') {
+        return interaction.reply({
+          embeds: [createErrorEmbed('طلب قيد المراجعة', 'لديك طلب سابق قيد المراجعة حالياً.')],
+          ephemeral: true
+        });
+      }
+
+      if (prev?.status === 'مرفوض' && cfg.cooldownHours > 0) {
+        const cooldownMs = cfg.cooldownHours * 60 * 60 * 1000;
+        const elapsed = Date.now() - (prev.updatedAt || 0);
+        if (elapsed < cooldownMs) {
+          return interaction.reply({
+            embeds: [
+              createErrorEmbed(
+                'فترة انتظار',
+                `تم رفض طلبك سابقاً. يمكنك إعادة التقديم بعد **${formatRemaining(cooldownMs - elapsed)}**.`
+              )
+            ],
+            ephemeral: true
+          });
+        }
       }
 
       const key = `${guildId}_${userId}`;
@@ -359,9 +530,10 @@ module.exports = {
 
       const sendCurrentQuestion = async () => {
         const q = cfg.questions[session.index];
+        const bar = buildProgressBar(session.index + 1, cfg.questions.length);
         await dmChannel
           .send({
-            embeds: [createInfoEmbed(`السؤال ${session.index + 1} / ${cfg.questions.length}`, q)]
+            embeds: [createInfoEmbed(`السؤال ${session.index + 1} / ${cfg.questions.length}`, `${bar}\n\n${q}`)]
           })
           .catch(() => {});
       };
@@ -406,6 +578,8 @@ module.exports = {
             return;
           }
 
+          setSubmissionStatus(guildId, userId, { status: 'قيد المراجعة' });
+
           const fieldsText = session.answers
             .map((item, idx) => `**${idx + 1}. ${item.question}**\n${item.answer}`)
             .join('\n\n')
@@ -421,6 +595,10 @@ module.exports = {
               .setCustomId(`apply_accept_${userId}`)
               .setLabel('قبول')
               .setStyle(ButtonStyle.Success),
+            new ButtonBuilder()
+              .setCustomId(`apply_interview_${userId}`)
+              .setLabel('مقابلة')
+              .setStyle(ButtonStyle.Primary),
             new ButtonBuilder()
               .setCustomId(`apply_reject_${userId}`)
               .setLabel('رفض')
@@ -478,7 +656,61 @@ module.exports = {
       });
     }
 
-    // 3. قبول الطلب
+    // 3. قبول مبدئي (مقابلة)
+    if (interaction.isButton() && interaction.customId.startsWith('apply_interview_')) {
+      if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
+        return interaction.reply({
+          embeds: [createErrorEmbed('غير مصرح', 'ليس لديك صلاحية استدعاء المقابلات.')],
+          ephemeral: true
+        });
+      }
+
+      const applicantId = interaction.customId.replace('apply_interview_', '');
+      const member = await interaction.guild.members.fetch(applicantId).catch(() => null);
+
+      setSubmissionStatus(interaction.guild.id, applicantId, {
+        status: 'مقابلة',
+        byTag: interaction.user.tag
+      });
+
+      if (member) {
+        await member
+          .send({
+            embeds: [
+              createInfoEmbed(
+                `دعوة مقابلة — ${interaction.guild.name}`,
+                `تم ترشيحك لمقابلة مبدئية بواسطة ${interaction.user}. يرجى متابعة الإدارة في السيرفر.`
+              )
+            ]
+          })
+          .catch(() => {});
+      }
+
+      const oldEmbed = interaction.message.embeds[0];
+      const interviewEmbed = createInfoEmbed(
+        `تمت الدعوة لمقابلة — ${oldEmbed?.title?.replace('طلب تقديم جديد — ', '') || applicantId}`,
+        `${oldEmbed?.description || ''}\n\n**الحالة:** مقابلة\n**بواسطة:** ${interaction.user}`
+      );
+
+      const decisionButtons = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`apply_accept_${applicantId}`)
+          .setLabel('قبول')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId(`apply_reject_${applicantId}`)
+          .setLabel('رفض')
+          .setStyle(ButtonStyle.Danger)
+      );
+
+      await interaction.message.edit({ embeds: [interviewEmbed], components: [decisionButtons] }).catch(() => {});
+      return interaction.reply({
+        embeds: [createSuccessEmbed('تم الإرسال', `تم إرسال دعوة المقابلة إلى <@${applicantId}>.`)],
+        ephemeral: true
+      });
+    }
+
+    // 4. قبول الطلب
     if (interaction.isButton() && interaction.customId.startsWith('apply_accept_')) {
       if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
         return interaction.reply({
@@ -494,6 +726,11 @@ module.exports = {
       if (member && cfg.acceptRole) {
         await member.roles.add(cfg.acceptRole).catch(() => {});
       }
+
+      setSubmissionStatus(interaction.guild.id, applicantId, {
+        status: 'مقبول',
+        byTag: interaction.user.tag
+      });
 
       if (member) {
         await member
@@ -526,7 +763,7 @@ module.exports = {
       });
     }
 
-    // 4. رفض الطلب (فتح Modal السبب)
+    // 5. رفض الطلب (فتح Modal السبب)
     if (interaction.isButton() && interaction.customId.startsWith('apply_reject_')) {
       if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
         return interaction.reply({
@@ -551,13 +788,19 @@ module.exports = {
       return interaction.showModal(modal);
     }
 
-    // 5. إرسال سبب الرفض
+    // 6. إرسال سبب الرفض
     if (interaction.isModalSubmit() && interaction.customId.startsWith('apply_reject_modal_')) {
       const parts = interaction.customId.split('_');
       const applicantId = parts[3];
       const messageId = parts[4];
       const reason = interaction.fields.getTextInputValue('reject_reason').trim();
       const cfg = getGuildConfig(interaction.guild.id);
+
+      setSubmissionStatus(interaction.guild.id, applicantId, {
+        status: 'مرفوض',
+        reason,
+        byTag: interaction.user.tag
+      });
 
       const member = await interaction.guild.members.fetch(applicantId).catch(() => null);
       if (member) {
