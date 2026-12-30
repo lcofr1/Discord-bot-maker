@@ -67,12 +67,13 @@ function updateGuildConfig(guildId, updater) {
   return data[guildId];
 }
 
-const activeApplicants = new Set();
+// تخزين الجلسات النشطة في الذاكرة (مع مراجع للمُجمّع لسهولة الإلغاء)
+const activeSessions = new Map();
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('apply')
-    .setDescription('نظام تقديم (أسلوب Appy) في الخاص مع لوقات القبول والرفض')
+    .setDescription('نظام تقديم (مثل Appy) بأسئلة رسائل في الخاص مع لوقات القبول والرفض')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((sub) =>
       sub
@@ -81,7 +82,7 @@ module.exports = {
         .addChannelOption((opt) =>
           opt
             .setName('review_channel')
-            .setDescription('قناة لوق اللوحات (المراجعة)')
+            .setDescription('قناة لوق اللوحات (استقبال الطلبات الجديدة)')
             .addChannelTypes(ChannelType.GuildText)
             .setRequired(true)
         )
@@ -284,7 +285,7 @@ module.exports = {
   },
 
   async handleComponent(interaction) {
-    // 1. بدء التقديم في الخاص
+    // 1. بدء التقديم في الخاص (رسائل نصية سؤال وراء سؤال)
     if (interaction.isButton() && interaction.customId === 'apply_start') {
       const guildId = interaction.guild.id;
       const userId = interaction.user.id;
@@ -298,28 +299,29 @@ module.exports = {
       }
 
       const key = `${guildId}_${userId}`;
-      if (activeApplicants.has(key)) {
+      if (activeSessions.has(key)) {
         return interaction.reply({
-          embeds: [createErrorEmbed('طلب مفتوح', 'لديك تقديم شغال حالياً في الخاص، أكمله أو ألغِه.')],
+          embeds: [createErrorEmbed('طلب مفتوح', 'لديك تقديم شغال حالياً في الخاص، أكمله أو اضغط إلغاء.')],
           ephemeral: true
         });
       }
 
       let dmChannel;
+      let introMsg;
       try {
         dmChannel = await interaction.user.createDM();
         const cancelRow = new ActionRowBuilder().addComponents(
           new ButtonBuilder()
-            .setCustomId(`apply_cancel_${guildId}_${userId}`)
+            .setCustomId(`apply_cancel_${key}`)
             .setLabel('إلغاء التقديم')
             .setStyle(ButtonStyle.Danger)
         );
 
-        await dmChannel.send({
+        introMsg = await dmChannel.send({
           embeds: [
             createInfoEmbed(
               `بدء التقديم في ${interaction.guild.name}`,
-              `عدد الأسئلة: **${cfg.questions.length}**\nأجب عن كل سؤال برسالة واحدة، أو اضغط **إلغاء التقديم**.`
+              `عدد الأسئلة: **${cfg.questions.length}**\nأجب عن كل سؤال برسالة عادية في الخاص.\nاكتب **إلغاء** أو اضغط **إلغاء التقديم** في أي وقت.`
             )
           ],
           components: [cancelRow]
@@ -336,119 +338,139 @@ module.exports = {
         });
       }
 
-      activeApplicants.add(key);
+      const collector = dmChannel.createMessageCollector({
+        filter: (m) => m.author.id === userId && !m.author.bot,
+        time: 10 * 60 * 1000
+      });
+
+      const session = {
+        index: 0,
+        answers: [],
+        collector,
+        introMsg,
+        finished: false
+      };
+      activeSessions.set(key, session);
 
       await interaction.reply({
-        embeds: [createSuccessEmbed('تم فتح التقديم', 'تفقد رسائلك الخاصة الآن.')],
+        embeds: [createSuccessEmbed('تم إرسال الأسئلة', 'تفقد رسائلك الخاصة الآن.')],
         ephemeral: true
       });
 
-      const answers = [];
-      let cancelled = false;
+      const sendCurrentQuestion = async () => {
+        const q = cfg.questions[session.index];
+        await dmChannel
+          .send({
+            embeds: [createInfoEmbed(`السؤال ${session.index + 1} / ${cfg.questions.length}`, q)]
+          })
+          .catch(() => {});
+      };
 
-      try {
-        for (let i = 0; i < cfg.questions.length; i++) {
-          if (!activeApplicants.has(key)) {
-            cancelled = true;
-            break;
-          }
+      await sendCurrentQuestion();
 
-          await dmChannel.send({
-            embeds: [createInfoEmbed(`السؤال ${i + 1} / ${cfg.questions.length}`, cfg.questions[i])]
-          });
+      collector.on('collect', async (msg) => {
+        if (session.finished) return;
 
-          const collected = await dmChannel.awaitMessages({
-            filter: (m) => m.author.id === userId && m.content.trim().length > 0,
-            max: 1,
-            time: 5 * 60 * 1000,
-            errors: ['time']
-          });
+        const text = msg.content.trim();
+        if (!text) return;
 
-          if (!activeApplicants.has(key)) {
-            cancelled = true;
-            break;
-          }
-
-          const answerText = collected.first().content.trim();
-          const normalized = answerText.replace(/\s+/g, '').toLowerCase();
-          if (normalized === 'إلغاء' || normalized === 'الغاء' || normalized === 'cancel') {
-            cancelled = true;
-            await dmChannel
-              .send({ embeds: [createErrorEmbed('تم الإلغاء', 'تم إلغاء تقديمك بنجاح.')] })
-              .catch(() => {});
-            break;
-          }
-
-          answers.push({ question: cfg.questions[i], answer: answerText });
+        const normalized = text.replace(/\s+/g, '').toLowerCase();
+        if (normalized === 'إلغاء' || normalized === 'الغاء' || normalized === 'cancel') {
+          session.finished = true;
+          collector.stop('cancelled');
+          await introMsg.edit({ components: [] }).catch(() => {});
+          await dmChannel
+            .send({ embeds: [createErrorEmbed('تم الإلغاء', 'تم إلغاء تقديمك بنجاح.')] })
+            .catch(() => {});
+          return;
         }
 
-        if (!cancelled) {
+        session.answers.push({
+          question: cfg.questions[session.index],
+          answer: text
+        });
+        session.index += 1;
+
+        if (session.index < cfg.questions.length) {
+          await sendCurrentQuestion();
+        } else {
+          session.finished = true;
+          collector.stop('completed');
+          await introMsg.edit({ components: [] }).catch(() => {});
+
           const reviewChannel = interaction.guild.channels.cache.get(cfg.reviewChannel);
           if (!reviewChannel) {
             await dmChannel
               .send({ embeds: [createErrorEmbed('خطأ', 'تعذر العثور على قناة لوق اللوحات.')] })
               .catch(() => {});
-          } else {
-            const fieldsText = answers
-              .map((item, idx) => `**${idx + 1}. ${item.question}**\n${item.answer}`)
-              .join('\n\n')
-              .slice(0, 3800);
-
-            const reviewEmbed = createInfoEmbed(
-              `طلب تقديم جديد — ${interaction.user.tag}`,
-              `**المتقدم:** ${interaction.user} (\`${interaction.user.id}\`)\n\n${fieldsText}`
-            );
-
-            const buttons = new ActionRowBuilder().addComponents(
-              new ButtonBuilder()
-                .setCustomId(`apply_accept_${userId}`)
-                .setLabel('قبول')
-                .setStyle(ButtonStyle.Success),
-              new ButtonBuilder()
-                .setCustomId(`apply_reject_${userId}`)
-                .setLabel('رفض')
-                .setStyle(ButtonStyle.Danger)
-            );
-
-            await reviewChannel.send({ embeds: [reviewEmbed], components: [buttons] });
-            await dmChannel
-              .send({
-                embeds: [createSuccessEmbed('تم إرسال طلبك', 'تم إرسال إجاباتك إلى لوق اللوحات للمراجعة.')]
-              })
-              .catch(() => {});
+            return;
           }
+
+          const fieldsText = session.answers
+            .map((item, idx) => `**${idx + 1}. ${item.question}**\n${item.answer}`)
+            .join('\n\n')
+            .slice(0, 3800);
+
+          const reviewEmbed = createInfoEmbed(
+            `طلب تقديم جديد — ${interaction.user.tag}`,
+            `**المتقدم:** ${interaction.user} (\`${interaction.user.id}\`)\n\n${fieldsText}`
+          );
+
+          const buttons = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+              .setCustomId(`apply_accept_${userId}`)
+              .setLabel('قبول')
+              .setStyle(ButtonStyle.Success),
+            new ButtonBuilder()
+              .setCustomId(`apply_reject_${userId}`)
+              .setLabel('رفض')
+              .setStyle(ButtonStyle.Danger)
+          );
+
+          await reviewChannel.send({ embeds: [reviewEmbed], components: [buttons] });
+          await dmChannel
+            .send({
+              embeds: [createSuccessEmbed('تم إرسال طلبك', 'تم استلام إجاباتك وإرسالها إلى لوق اللوحات.')]
+            })
+            .catch(() => {});
         }
-      } catch {
-        if (activeApplicants.has(key)) {
+      });
+
+      collector.on('end', async (_collected, reason) => {
+        activeSessions.delete(key);
+        if (!session.finished && reason === 'time') {
+          await introMsg.edit({ components: [] }).catch(() => {});
           await dmChannel
             .send({
               embeds: [
-                createErrorEmbed('انتهى الوقت', 'انتهى وقت الإجابة (5 دقائق). يمكنك إعادة التقديم من اللوحة.')
+                createErrorEmbed('انتهى الوقت', 'انتهى وقت التقديم (10 دقائق). يمكنك إعادة التقديم من اللوحة.')
               ]
             })
             .catch(() => {});
         }
-      } finally {
-        activeApplicants.delete(key);
-      }
+      });
 
       return true;
     }
 
-    // 2. زر إلغاء التقديم في الخاص
+    // 2. إلغاء التقديم عبر الزر
     if (interaction.isButton() && interaction.customId.startsWith('apply_cancel_')) {
-      const parts = interaction.customId.split('_');
-      const guildId = parts[2];
-      const userId = parts[3];
+      const key = interaction.customId.replace('apply_cancel_', '');
+      const session = activeSessions.get(key);
 
-      if (interaction.user.id !== userId) {
+      if (!key.endsWith(`_${interaction.user.id}`)) {
         return interaction.reply({
           embeds: [createErrorEmbed('غير مسموح', 'هذا الزر خاص بصاحب التقديم فقط.')],
           ephemeral: true
         });
       }
 
-      activeApplicants.delete(`${guildId}_${userId}`);
+      if (session) {
+        session.finished = true;
+        session.collector.stop('cancelled');
+        activeSessions.delete(key);
+      }
+
       await interaction.message.edit({ components: [] }).catch(() => {});
       return interaction.reply({
         embeds: [createErrorEmbed('تم الإلغاء', 'تم إلغاء تقديمك بنجاح.')],
