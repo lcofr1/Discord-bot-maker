@@ -1,55 +1,38 @@
 const { EmbedBuilder } = require('discord.js');
-const config = require('../config/config');
 
-function createBaseEmbed(color = config.colors.violet) {
+const THEME = {
+  primary: '#1E2024', // أسود فحمي
+  silver: '#C4C9D0',  // فضي فاتح
+  muted: '#6D737B',   // رمادي فضي
+  error: '#2B2F36'    // أسود رمادي داكن (بدل الأحمر)
+};
+
+function createInfoEmbed(title, description) {
   return new EmbedBuilder()
-    .setColor(color)
-    .setFooter({ text: `${config.bot.name} • System` })
+    .setColor(THEME.primary)
+    .setTitle(title)
+    .setDescription(description)
     .setTimestamp();
 }
 
-function createEmbed(options = {}) {
-  if (typeof options === 'string') {
-    return createBaseEmbed().setDescription(options);
-  }
-
-  const embed = createBaseEmbed(options.color || config.colors.violet);
-  if (options.title) embed.setTitle(options.title);
-  if (options.description) embed.setDescription(options.description);
-  if (options.fields) embed.addFields(options.fields);
-  if (options.thumbnail) embed.setThumbnail(options.thumbnail);
-  if (options.image) embed.setImage(options.image);
-  if (options.footer) {
-    embed.setFooter(
-      typeof options.footer === 'string'
-        ? { text: options.footer }
-        : options.footer
-    );
-  }
-  return embed;
-}
-
-function createInfoEmbed(title, description) {
-  return createBaseEmbed(config.colors.lavender)
-    .setTitle(title)
-    .setDescription(description);
-}
-
 function createSuccessEmbed(title, description) {
-  return createBaseEmbed(config.colors.violet)
+  return new EmbedBuilder()
+    .setColor(THEME.silver)
     .setTitle(title)
-    .setDescription(description);
+    .setDescription(description)
+    .setTimestamp();
 }
 
 function createErrorEmbed(title, description) {
-  return createBaseEmbed(config.colors.dark)
+  return new EmbedBuilder()
+    .setColor(THEME.error)
     .setTitle(title)
-    .setDescription(description);
+    .setDescription(description)
+    .setTimestamp();
 }
 
 module.exports = {
-  createBaseEmbed,
-  createEmbed,
+  THEME,
   createInfoEmbed,
   createSuccessEmbed,
   createErrorEmbed
