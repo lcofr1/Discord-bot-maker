@@ -1,54 +1,101 @@
 require('dotenv').config();
-
-const { Client, Collection, GatewayIntentBits, Partials } = require('discord.js');
-const { loadCommands, deployCommands } = require('./handlers/commandHandler');
-const { loadEvents } = require('./handlers/eventHandler');
-const config = require('./config/config');
+const fs = require('fs');
+const path = require('path');
+const {
+  Client,
+  Collection,
+  GatewayIntentBits,
+  Partials,
+  REST,
+  Routes
+} = require('discord.js');
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildMembers,
-    GatewayIntentBits.GuildModeration
+    GatewayIntentBits.DirectMessages
   ],
-  partials: [
-    Partials.Channel,
-    Partials.Message,
-    Partials.GuildMember
-  ]
+  partials: [Partials.Channel, Partials.Message]
 });
 
 client.commands = new Collection();
-client.slashCommands = [];
 
-loadCommands(client);
-loadEvents(client);
+// تحميل أوامر السلاش من مجلد commands
+const commandsPath = path.join(__dirname, 'commands');
+const slashCommandsPayload = [];
 
+if (fs.existsSync(commandsPath)) {
+  const commandFiles = fs
+    .readdirSync(commandsPath)
+    .filter((file) => file.endsWith('.js'));
+
+  for (const file of commandFiles) {
+    const filePath = path.join(commandsPath, file);
+    const command = require(filePath);
+    if (command?.data && typeof command?.execute === 'function') {
+      client.commands.set(command.data.name, command);
+      slashCommandsPayload.push(command.data.toJSON());
+    }
+  }
+}
+
+// تحميل الأحداث من مجلد events
+const eventsPath = path.join(__dirname, 'events');
+if (fs.existsSync(eventsPath)) {
+  const eventFiles = fs
+    .readdirSync(eventsPath)
+    .filter((file) => file.endsWith('.js'));
+
+  for (const file of eventFiles) {
+    const filePath = path.join(eventsPath, file);
+    const event = require(filePath);
+    if (event?.name && typeof event?.execute === 'function') {
+      if (event.once) {
+        client.once(event.name, (...args) => event.execute(...args, client));
+      } else {
+        client.on(event.name, (...args) => event.execute(...args, client));
+      }
+    }
+  }
+}
+
+// تسجيل أوامر السلاش عند الجاهزية
 client.once('ready', async () => {
-  try {
-    await deployCommands(client);
-  } catch (err) {
-    console.error('فشل مزامنة أوامر السلاش:', err);
+  console.log(`Logged in as ${client.user.tag}`);
+
+  const token = process.env.DISCORD_TOKEN;
+  const clientId = process.env.CLIENT_ID || client.user.id;
+
+  if (token && clientId) {
+    const rest = new REST({ version: '10' }).setToken(token);
+    try {
+      if (process.env.GUILD_ID) {
+        await rest.put(
+          Routes.applicationGuildCommands(clientId, process.env.GUILD_ID),
+          { body: slashCommandsPayload }
+        );
+        console.log(`Registered ${slashCommandsPayload.length} guild slash commands.`);
+      } else {
+        await rest.put(Routes.applicationCommands(clientId), {
+          body: slashCommandsPayload
+        });
+        console.log(`Registered ${slashCommandsPayload.length} global slash commands.`);
+      }
+    } catch (err) {
+      console.error('Failed to register slash commands:', err);
+    }
   }
 });
 
-process.on('unhandledRejection', (error) => {
-  console.error('Unhandled Rejection:', error);
+// حماية من الأخطاء غير المتوقعة في Railway
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled Rejection:', err);
 });
 
-process.on('uncaughtException', (error) => {
-  console.error('Uncaught Exception:', error);
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught Exception:', err);
 });
 
-const token = process.env.DISCORD_TOKEN;
-if (!token) {
-  console.error('خطأ: متغير البيئة DISCORD_TOKEN غير مضبوط.');
-  process.exit(1);
-}
-
-client.login(token).catch((err) => {
-  console.error('فشل تسجيل دخول البوت:', err);
-  process.exit(1);
-});
+client.login(process.env.DISCORD_TOKEN);
