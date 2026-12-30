@@ -15,6 +15,17 @@ module.exports = {
         }
       }
 
+      // قوائم وأزرار نظام الرولات (/rolemenu)
+      if (
+        (interaction.isStringSelectMenu() && interaction.customId.startsWith('rolemenu_select_')) ||
+        (interaction.isButton() && interaction.customId.startsWith('rolemenu_clear_'))
+      ) {
+        const rolemenuCmd = interaction.client.commands.get('rolemenu');
+        if (rolemenuCmd && typeof rolemenuCmd.handleComponent === 'function') {
+          return await rolemenuCmd.handleComponent(interaction);
+        }
+      }
+
       // أوامر السلاش
       if (!interaction.isChatInputCommand()) return;
 
