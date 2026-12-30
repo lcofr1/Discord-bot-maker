@@ -1,41 +1,27 @@
-const { Events, REST, Routes, ActivityType } = require('discord.js');
-const config = require('../config/config');
+const { Events, REST, Routes } = require('discord.js');
 
 module.exports = {
   name: Events.ClientReady,
   once: true,
+
   async execute(client) {
-    const botName = config?.bot?.name || client.user.username;
-    console.log(`تم تشغيل البوت بنجاح باسم ${botName}`);
-
-    client.user.setPresence({
-      status: 'online',
-      activities: [
-        {
-          name: `${botName} • System`,
-          type: ActivityType.Watching
-        }
-      ]
-    });
-
-    const token = process.env.DISCORD_TOKEN;
-    const clientId = process.env.CLIENT_ID;
-    const guildId = process.env.GUILD_ID;
-
-    if (!token || !clientId || !Array.isArray(client.slashCommands)) {
-      return;
-    }
+    console.log(`تم تشغيل البوت بنجاح باسم: ${client.user.tag}`);
 
     try {
-      const rest = new REST({ version: '10' }).setToken(token);
-      const route = guildId
-        ? Routes.applicationGuildCommands(clientId, guildId)
-        : Routes.applicationCommands(clientId);
+      const commandsData = [...client.commands.values()]
+        .filter((cmd) => cmd.data)
+        .map((cmd) => cmd.data.toJSON());
 
-      await rest.put(route, { body: client.slashCommands });
-      console.log(`تمت مزامنة ${client.slashCommands.length} أمر سلاش مع Discord.`);
-    } catch (err) {
-      console.error('فشل مزامنة أوامر السلاش من ready.js:', err);
+      const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+
+      await rest.put(
+        Routes.applicationCommands(client.user.id),
+        { body: commandsData }
+      );
+
+      console.log(`تم تسجيل ${commandsData.length} أمر سلاش عام بنجاح.`);
+    } catch (error) {
+      console.error('فشل تسجيل أوامر السلاش:', error);
     }
   }
 };
