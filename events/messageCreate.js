@@ -16,8 +16,13 @@ module.exports = {
     const config = adWebhookCmd.getChannelConfig(message.guild.id, message.channel.id);
     if (!config?.webhookId || !config?.webhookToken) return;
 
-    const content = message.content?.trim();
-    if (!content) return;
+    const rawContent = message.content?.trim();
+    if (!rawContent) return;
+
+    const content =
+      typeof adWebhookCmd.censorWebhookText === 'function'
+        ? adWebhookCmd.censorWebhookText(message.guild.id, rawContent)
+        : rawContent;
 
     const authorId = message.author.id;
     const displayName = message.member?.displayName || message.author.username;
@@ -56,5 +61,10 @@ module.exports = {
         components: [row]
       })
       .catch((err) => console.error('AdWebhook Send Error:', err));
+
+    const lineContent = config.line || '━━━━━━━━━━━━━━━━━━━━';
+    await message.channel
+      .send({ content: lineContent })
+      .catch((err) => console.error('AdWebhook Line Error:', err));
   }
 };
