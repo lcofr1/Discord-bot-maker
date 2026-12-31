@@ -61,31 +61,37 @@ if (fs.existsSync(eventsPath)) {
   }
 }
 
-// تسجيل أوامر السلاش عند الجاهزية
-client.once('ready', async () => {
+// تسجيل أوامر السلاش عند الجاهزية + تصفير الأوامر العامة المكررة
+let commandsSynced = false;
+
+client.once('clientReady', async () => {
   console.log(`Logged in as ${client.user.tag}`);
+  if (commandsSynced) return;
+  commandsSynced = true;
 
   const token = process.env.DISCORD_TOKEN;
   const clientId = process.env.CLIENT_ID || client.user.id;
 
-  if (token && clientId) {
-    const rest = new REST({ version: '10' }).setToken(token);
-    try {
-      if (process.env.GUILD_ID) {
-        await rest.put(
-          Routes.applicationGuildCommands(clientId, process.env.GUILD_ID),
-          { body: slashCommandsPayload }
-        );
-        console.log(`Registered ${slashCommandsPayload.length} guild slash commands.`);
-      } else {
-        await rest.put(Routes.applicationCommands(clientId), {
-          body: slashCommandsPayload
-        });
-        console.log(`Registered ${slashCommandsPayload.length} global slash commands.`);
-      }
-    } catch (err) {
-      console.error('Failed to register slash commands:', err);
+  if (!token || !clientId) return;
+
+  const rest = new REST({ version: '10' }).setToken(token);
+  try {
+    if (process.env.GUILD_ID) {
+      // امسح العامة أولاً حتى لا تتدبل مع أوامر السيرفر
+      await rest.put(Routes.applicationCommands(clientId), { body: [] });
+      await rest.put(
+        Routes.applicationGuildCommands(clientId, process.env.GUILD_ID),
+        { body: slashCommandsPayload }
+      );
+      console.log(`Registered ${slashCommandsPayload.length} guild slash commands.`);
+    } else {
+      await rest.put(Routes.applicationCommands(clientId), {
+        body: slashCommandsPayload
+      });
+      console.log(`Registered ${slashCommandsPayload.length} global slash commands.`);
     }
+  } catch (err) {
+    console.error('Failed to register slash commands:', err);
   }
 });
 
