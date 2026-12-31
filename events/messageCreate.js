@@ -75,12 +75,12 @@ module.exports = {
       return;
     }
 
-    // 2) نظام الرد التلقائي في باقي الرومات
+    // 2) نظام الرد التلقائي: إرسال رسالة مستقلة في الروم بدون رد
     const autoReplyCmd = message.client.commands?.get('autoreply');
     if (autoReplyCmd && typeof autoReplyCmd.findMatch === 'function') {
       const replyText = autoReplyCmd.findMatch(message.guild.id, rawContent);
       if (replyText) {
-        await message.reply({ content: replyText }).catch((err) => {
+        await message.channel.send({ content: replyText }).catch((err) => {
           console.error('AutoReply Send Error:', err);
         });
       }
