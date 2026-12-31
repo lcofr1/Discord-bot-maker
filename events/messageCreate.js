@@ -8,63 +8,82 @@ const {
 module.exports = {
   name: 'messageCreate',
   async execute(message) {
-    if (message.author.bot || message.webhookId || !message.guild) return;
-
-    const adWebhookCmd = message.client.commands?.get('adwebhook');
-    if (!adWebhookCmd || typeof adWebhookCmd.getChannelConfig !== 'function') return;
-
-    const config = adWebhookCmd.getChannelConfig(message.guild.id, message.channel.id);
-    if (!config?.webhookId || !config?.webhookToken) return;
+    if (!message.guild || message.author.bot || message.webhookId) return;
 
     const rawContent = message.content?.trim();
     if (!rawContent) return;
 
-    const content =
-      typeof adWebhookCmd.censorWebhookText === 'function'
-        ? adWebhookCmd.censorWebhookText(message.guild.id, rawContent)
-        : rawContent;
+    const adWebhookCmd = message.client.commands?.get('adwebhook');
+    const adConfig =
+      adWebhookCmd && typeof adWebhookCmd.getChannelConfig === 'function'
+        ? adWebhookCmd.getChannelConfig(message.guild.id, message.channel.id)
+        : null;
 
-    const authorId = message.author.id;
-    const displayName = message.member?.displayName || message.author.username;
-    const avatarURL = message.author.displayAvatarURL({ extension: 'png', size: 256 });
+    // 1) نظام الويب هوك للإعلانات (مفعّل على هذا الروم)
+    if (adConfig?.enabled && adConfig?.webhookId && adConfig?.webhookToken) {
+      const content =
+        typeof adWebhookCmd.censorWebhookText === 'function'
+          ? adWebhookCmd.censorWebhookText(message.guild.id, rawContent)
+          : rawContent;
 
-    await message.delete().catch(() => {});
+      const authorId = message.author.id;
+      const displayName = message.member?.displayName || message.author.username;
+      const avatarURL = message.author.displayAvatarURL({ extension: 'png', size: 256 });
 
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId('ad_delete')
-        .setLabel('حذف الإعلان')
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId(`ad_warn_${authorId}`)
-        .setLabel('تحذير')
-        .setStyle(ButtonStyle.Secondary)
-    );
+      // حذف الرسالة الأصلية
+      await message.delete().catch(() => {});
 
-    const webhook = new WebhookClient({
-      id: config.webhookId,
-      token: config.webhookToken
-    });
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('ad_delete')
+          .setLabel('حذف الإعلان')
+          .setStyle(ButtonStyle.Danger),
+        new ButtonBuilder()
+          .setCustomId(`ad_warn_${authorId}`)
+          .setLabel('تحذير')
+          .setStyle(ButtonStyle.Secondary)
+      );
 
-    const footerMentions = config.mentionHere
-      ? `@here\n<@${authorId}>`
-      : `<@${authorId}>`;
+      const webhook = new WebhookClient({
+        id: adConfig.webhookId,
+        token: adConfig.webhookToken
+      });
 
-    await webhook
-      .send({
-        username: displayName,
-        avatarURL,
-        content: `${content}\n${footerMentions}`,
-        allowedMentions: {
-          parse: config.mentionHere ? ['everyone', 'users'] : ['users']
-        },
-        components: [row]
-      })
-      .catch((err) => console.error('AdWebhook Send Error:', err));
+      const footerMentions = adConfig.mentionHere
+        ? `@here\n<@${authorId}>`
+        : `<@${authorId}>`;
 
-    const lineContent = config.line || '━━━━━━━━━━━━━━━━━━━━';
-    await message.channel
-      .send({ content: lineContent })
-      .catch((err) => console.error('AdWebhook Line Error:', err));
+      // إعادة إرسال الإعلان بالويب هوك
+      await webhook
+        .send({
+          username: displayName,
+          avatarURL,
+          content: `${content}\n${footerMentions}`,
+          allowedMentions: {
+            parse: adConfig.mentionHere ? ['everyone', 'users'] : ['users']
+          },
+          components: [row]
+        })
+        .catch((err) => console.error('AdWebhook Send Error:', err));
+
+      // إرسال الخط بعد الإعلان مباشرة
+      const lineContent = adConfig.line || '━━━━━━━━━━━━━━━━━━━━';
+      await message.channel
+        .send({ content: lineContent })
+        .catch((err) => console.error('AdWebhook Line Error:', err));
+
+      return;
+    }
+
+    // 2) نظام الرد التلقائي في باقي الرومات
+    const autoReplyCmd = message.client.commands?.get('autoreply');
+    if (autoReplyCmd && typeof autoReplyCmd.findMatch === 'function') {
+      const replyText = autoReplyCmd.findMatch(message.guild.id, rawContent);
+      if (replyText) {
+        await message.reply({ content: replyText }).catch((err) => {
+          console.error('AutoReply Send Error:', err);
+        });
+      }
+    }
   }
 };
