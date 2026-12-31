@@ -33,10 +33,17 @@ if (fs.existsSync(commandsPath)) {
 
   for (const file of commandFiles) {
     const filePath = path.join(commandsPath, file);
-    const command = require(filePath);
-    if (command?.data && typeof command?.execute === 'function') {
-      client.commands.set(command.data.name, command);
-      slashCommandsPayload.push(command.data.toJSON());
+    try {
+      const command = require(filePath);
+      if (command?.data && typeof command?.execute === 'function') {
+        client.commands.set(command.data.name, command);
+        slashCommandsPayload.push(command.data.toJSON());
+        console.log(`Loaded command: /${command.data.name} (${file})`);
+      } else {
+        console.warn(`Skipped command file (missing data/execute): ${file}`);
+      }
+    } catch (err) {
+      console.error(`Failed to load command ${file}:`, err);
     }
   }
 }
@@ -50,13 +57,18 @@ if (fs.existsSync(eventsPath)) {
 
   for (const file of eventFiles) {
     const filePath = path.join(eventsPath, file);
-    const event = require(filePath);
-    if (event?.name && typeof event?.execute === 'function') {
-      if (event.once) {
-        client.once(event.name, (...args) => event.execute(...args, client));
-      } else {
-        client.on(event.name, (...args) => event.execute(...args, client));
+    try {
+      const event = require(filePath);
+      if (event?.name && typeof event?.execute === 'function') {
+        if (event.once) {
+          client.once(event.name, (...args) => event.execute(...args, client));
+        } else {
+          client.on(event.name, (...args) => event.execute(...args, client));
+        }
+        console.log(`Loaded event: ${event.name} (${file})`);
       }
+    } catch (err) {
+      console.error(`Failed to load event ${file}:`, err);
     }
   }
 }
@@ -64,7 +76,7 @@ if (fs.existsSync(eventsPath)) {
 // تسجيل أوامر السلاش عند الجاهزية + تصفير الأوامر العامة المكررة
 let commandsSynced = false;
 
-client.once('clientReady', async () => {
+client.once('ready', async () => {
   console.log(`Logged in as ${client.user.tag}`);
   if (commandsSynced) return;
   commandsSynced = true;
@@ -72,12 +84,14 @@ client.once('clientReady', async () => {
   const token = process.env.DISCORD_TOKEN;
   const clientId = process.env.CLIENT_ID || client.user.id;
 
-  if (!token || !clientId) return;
+  if (!token || !clientId) {
+    console.warn('Missing DISCORD_TOKEN or CLIENT_ID; skipping slash command sync.');
+    return;
+  }
 
   const rest = new REST({ version: '10' }).setToken(token);
   try {
     if (process.env.GUILD_ID) {
-      // امسح العامة أولاً حتى لا تتدبل مع أوامر السيرفر
       await rest.put(Routes.applicationCommands(clientId), { body: [] });
       await rest.put(
         Routes.applicationGuildCommands(clientId, process.env.GUILD_ID),
