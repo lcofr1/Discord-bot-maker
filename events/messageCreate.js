@@ -5,16 +5,16 @@ const {
   WebhookClient
 } = require('discord.js');
 
-const TARGET_CHANNEL_ID = 'ضع_آيدي_الروم_هنا';
-const WEBHOOK_URL = 'ضع_رابط_الويب_هوك_هنا';
-
-const webhook = new WebhookClient({ url: WEBHOOK_URL });
-
 module.exports = {
   name: 'messageCreate',
   async execute(message) {
-    if (message.author.bot || message.webhookId) return;
-    if (!message.guild || message.channel.id !== TARGET_CHANNEL_ID) return;
+    if (message.author.bot || message.webhookId || !message.guild) return;
+
+    const adWebhookCmd = message.client.commands?.get('adwebhook');
+    if (!adWebhookCmd || typeof adWebhookCmd.getChannelConfig !== 'function') return;
+
+    const config = adWebhookCmd.getChannelConfig(message.guild.id, message.channel.id);
+    if (!config?.webhookId || !config?.webhookToken) return;
 
     const content = message.content?.trim();
     if (!content) return;
@@ -23,10 +23,8 @@ module.exports = {
     const displayName = message.member?.displayName || message.author.username;
     const avatarURL = message.author.displayAvatarURL({ extension: 'png', size: 256 });
 
-    // حذف رسالة العضو الأصلية
     await message.delete().catch(() => {});
 
-    // أزرار الإدارة تحت الرسالة
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId('ad_delete')
@@ -38,14 +36,25 @@ module.exports = {
         .setStyle(ButtonStyle.Secondary)
     );
 
-    // إرسال رسالة عادية عبر الويب هوك بنفس الاسم والأفاتار + منشن تحته + أزرار الإدارة
+    const webhook = new WebhookClient({
+      id: config.webhookId,
+      token: config.webhookToken
+    });
+
+    const footerMentions = config.mentionHere
+      ? `@here\n<@${authorId}>`
+      : `<@${authorId}>`;
+
     await webhook
       .send({
         username: displayName,
         avatarURL,
-        content: `${content}\n<@${authorId}>`,
+        content: `${content}\n${footerMentions}`,
+        allowedMentions: {
+          parse: config.mentionHere ? ['everyone', 'users'] : ['users']
+        },
         components: [row]
       })
-      .catch((err) => console.error('Webhook Send Error:', err));
+      .catch((err) => console.error('AdWebhook Send Error:', err));
   }
 };
