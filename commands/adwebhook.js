@@ -19,26 +19,40 @@ function saveConfig(data) {
   fs.writeFileSync(DATA_PATH, JSON.stringify(data, null, 2), 'utf8');
 }
 
-function getGuildChannels(guildId) {
+function getGuildData(guildId) {
   const data = loadConfig();
-  return data[guildId] || {};
+  return data[guildId] || { channels: {}, censoredWords: [] };
 }
 
-function setGuildChannelConfig(guildId, channelId, config) {
+function saveGuildData(guildId, guildData) {
   const data = loadConfig();
-  if (!data[guildId]) data[guildId] = {};
-  if (config === null) {
-    delete data[guildId][channelId];
-  } else {
-    data[guildId][channelId] = config;
-  }
+  data[guildId] = guildData;
   saveConfig(data);
+}
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function censorText(text, words = []) {
+  if (!text || !Array.isArray(words) || !words.length) return text;
+
+  let result = text;
+  for (const item of words) {
+    const word = String(item?.word || '').trim();
+    const replacement = String(item?.replacement || '').trim();
+    if (!word || !replacement) continue;
+
+    const pattern = new RegExp(escapeRegex(word), 'giu');
+    result = result.replace(pattern, replacement);
+  }
+  return result;
 }
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('adwebhook')
-    .setDescription('إعداد نظام إعادة إرسال الإعلانات بالويب هوك داخل الديسكورد')
+    .setDescription('إعداد نظام إعادة إرسال الإعلانات بالويب هوك وتشفير الكلمات')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageWebhooks)
     .addSubcommand((sub) =>
       sub
@@ -57,6 +71,12 @@ module.exports = {
             .setDescription('إضافة منشن @here تلقائياً مع كل إعلان')
             .setRequired(false)
         )
+        .addStringOption((opt) =>
+          opt
+            .setName('line')
+            .setDescription('رابط صورة الخط أو نص الفاصل اللي ينرسل بعد الإعلان')
+            .setRequired(false)
+        )
     )
     .addSubcommand((sub) =>
       sub
@@ -72,21 +92,61 @@ module.exports = {
     )
     .addSubcommand((sub) =>
       sub.setName('status').setDescription('عرض الرومات المفعّلة حالياً')
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName('words_add')
+        .setDescription('إضافة كلمة وتحديد شكلها بعد التشفير')
+        .addStringOption((opt) =>
+          opt
+            .setName('word')
+            .setDescription('الكلمة الأصلية اللي تبي تشفّرها')
+            .setRequired(true)
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName('replacement')
+            .setDescription('الكلمة بعد التشفير (مثال: ك***ة أو ****)')
+            .setRequired(true)
+        )
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName('words_remove')
+        .setDescription('حذف كلمة من قائمة التشفير')
+        .addStringOption((opt) =>
+          opt
+            .setName('word')
+            .setDescription('الكلمة الأصلية المراد حذفها')
+            .setRequired(true)
+        )
+    )
+    .addSubcommand((sub) =>
+      sub.setName('words_list').setDescription('عرض الكلمات وبدائل التشفير الحالية')
     ),
 
   getChannelConfig(guildId, channelId) {
-    const guildChannels = getGuildChannels(guildId);
-    const cfg = guildChannels[channelId];
+    const guildData = getGuildData(guildId);
+    const cfg = guildData.channels?.[channelId];
     return cfg && cfg.enabled ? cfg : null;
+  },
+
+  censorMessage(guildId, text) {
+    const guildData = getGuildData(guildId);
+    return censorText(text, guildData.censoredWords || []);
   },
 
   async execute(interaction) {
     const sub = interaction.options.getSubcommand();
     const guild = interaction.guild;
+    const guildData = getGuildData(guild.id);
+    if (!guildData.channels) guildData.channels = {};
+    if (!Array.isArray(guildData.censoredWords)) guildData.censoredWords = [];
 
     if (sub === 'set') {
       const channel = interaction.options.getChannel('channel');
       const mentionHere = interaction.options.getBoolean('mention_here') ?? true;
+      const line = interaction.options.getString('line') || '━━━━━━━━━━━━━━━━━━━━';
 
       try {
         const webhooks = await channel.fetchWebhooks();
@@ -101,18 +161,20 @@ module.exports = {
           });
         }
 
-        setGuildChannelConfig(guild.id, channel.id, {
+        guildData.channels[channel.id] = {
           enabled: true,
           mentionHere,
+          line,
           webhookId: webhook.id,
           webhookToken: webhook.token
-        });
+        };
+        saveGuildData(guild.id, guildData);
 
         return interaction.reply({
           embeds: [
             createSuccessEmbed(
               'تم التفعيل',
-              `تم تفعيل نظام الويب هوك على ${channel} بنجاح.\n**منشن @here تلقائي:** ${mentionHere ? 'مفعّل' : 'معطّل'}`
+              `تم تفعيل نظام الويب هوك على ${channel} بنجاح.\n**منشن @here تلقائي:** ${mentionHere ? 'مفعّل' : 'معطّل'}\n**الخط:** تم ضبطه.`
             )
           ],
           ephemeral: true
@@ -132,7 +194,8 @@ module.exports = {
 
     if (sub === 'off') {
       const channel = interaction.options.getChannel('channel');
-      setGuildChannelConfig(guild.id, channel.id, null);
+      delete guildData.channels[channel.id];
+      saveGuildData(guild.id, guildData);
 
       return interaction.reply({
         embeds: [createSuccessEmbed('تم الإيقاف', `تم إيقاف النظام على ${channel}.`)],
@@ -141,8 +204,7 @@ module.exports = {
     }
 
     if (sub === 'status') {
-      const guildChannels = getGuildChannels(guild.id);
-      const entries = Object.entries(guildChannels).filter(([, cfg]) => cfg?.enabled);
+      const entries = Object.entries(guildData.channels).filter(([, cfg]) => cfg?.enabled);
 
       if (!entries.length) {
         return interaction.reply({
@@ -152,10 +214,73 @@ module.exports = {
       }
 
       const lines = entries.map(
-        ([channelId, cfg]) => `• <#${channelId}> — مفعّل (@here: ${cfg.mentionHere ? 'نعم' : 'لا'})`
+        ([channelId, cfg]) =>
+          `• <#${channelId}> — مفعّل (@here: ${cfg.mentionHere ? 'نعم' : 'لا'})`
       );
       return interaction.reply({
         embeds: [createInfoEmbed('حالة الويب هوك', lines.join('\n'))],
+        ephemeral: true
+      });
+    }
+
+    if (sub === 'words_add') {
+      const word = interaction.options.getString('word').trim();
+      const replacement = interaction.options.getString('replacement').trim();
+
+      if (!word || !replacement) {
+        return interaction.reply({
+          embeds: [createErrorEmbed('خطأ', 'اكتب الكلمة الأصلية والكلمة بعد التشفير.')],
+          ephemeral: true
+        });
+      }
+
+      const existingIndex = guildData.censoredWords.findIndex(
+        (item) => String(item?.word || '').toLowerCase() === word.toLowerCase()
+      );
+
+      if (existingIndex >= 0) {
+        guildData.censoredWords[existingIndex] = { word, replacement };
+      } else {
+        guildData.censoredWords.push({ word, replacement });
+      }
+
+      saveGuildData(guild.id, guildData);
+
+      return interaction.reply({
+        embeds: [
+          createSuccessEmbed('تم الحفظ', `**${word}** ⬅️ **${replacement}**`)
+        ],
+        ephemeral: true
+      });
+    }
+
+    if (sub === 'words_remove') {
+      const word = interaction.options.getString('word').trim();
+      guildData.censoredWords = guildData.censoredWords.filter(
+        (item) => String(item?.word || '').toLowerCase() !== word.toLowerCase()
+      );
+      saveGuildData(guild.id, guildData);
+
+      return interaction.reply({
+        embeds: [createSuccessEmbed('تم الحذف', `تمت إزالة **${word}** من قائمة التشفير.`)],
+        ephemeral: true
+      });
+    }
+
+    if (sub === 'words_list') {
+      if (!guildData.censoredWords.length) {
+        return interaction.reply({
+          embeds: [createInfoEmbed('الكلمات المشفّرة', 'لا توجد كلمات مضافة حالياً.')],
+          ephemeral: true
+        });
+      }
+
+      const lines = guildData.censoredWords.map(
+        (item) => `• **${item.word}** ⬅️ **${item.replacement}**`
+      );
+
+      return interaction.reply({
+        embeds: [createInfoEmbed('الكلمات المشفّرة', lines.join('\n'))],
         ephemeral: true
       });
     }
