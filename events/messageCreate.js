@@ -1,90 +1,51 @@
 const {
-  Events,
   ActionRowBuilder,
   ButtonBuilder,
-  ButtonStyle
+  ButtonStyle,
+  WebhookClient
 } = require('discord.js');
-const path = require('path');
-const crypto = require('crypto');
-const { readJson, writeJson } = require('../utils/jsonManager');
-const { createInfoEmbed } = require('../utils/embeds');
 
-const SUGGEST_FILE = path.resolve(process.cwd(), 'data', 'suggestions.json');
-const SHORTCUTS_FILE = path.resolve(process.cwd(), 'data', 'shortcuts.json');
+const TARGET_CHANNEL_ID = 'ضع_آيدي_الروم_هنا';
+const WEBHOOK_URL = 'ضع_رابط_الويب_هوك_هنا';
+
+const webhook = new WebhookClient({ url: WEBHOOK_URL });
 
 module.exports = {
-  name: Events.MessageCreate,
+  name: 'messageCreate',
+  async execute(message) {
+    if (message.author.bot || message.webhookId) return;
+    if (!message.guild || message.channel.id !== TARGET_CHANNEL_ID) return;
 
-  async execute(message, client) {
-    if (message.author.bot || !message.guild) return;
-
-    // 1) نظام الاقتراحات التلقائي
-    const allSuggest = readJson(SUGGEST_FILE, {});
-    const guildSuggest = allSuggest[message.guild.id];
-
-    if (guildSuggest && guildSuggest.channelId === message.channel.id) {
-      const content = message.content?.trim();
-      await message.delete().catch(() => {});
-
-      if (!content) return;
-
-      const id = crypto.randomBytes(4).toString('hex');
-      if (!guildSuggest.items) guildSuggest.items = {};
-
-      const embed = createInfoEmbed(
-        'اقتراح جديد',
-        `**الاقتراح:**\n${content}\n\n**المقترح:** ${message.author}`
-      );
-
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`sug_vote:${id}:up`)
-          .setLabel('موافق (0)')
-          .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-          .setCustomId(`sug_vote:${id}:down`)
-          .setLabel('معترض (0)')
-          .setStyle(ButtonStyle.Danger)
-      );
-
-      const sent = await message.channel.send({
-        embeds: [embed],
-        components: [row]
-      });
-
-      guildSuggest.items[id] = {
-        messageId: sent.id,
-        channelId: message.channel.id,
-        authorId: message.author.id,
-        text: content,
-        upvotes: [],
-        downvotes: [],
-        createdAt: Date.now()
-      };
-
-      allSuggest[message.guild.id] = guildSuggest;
-      writeJson(SUGGEST_FILE, allSuggest);
-      return;
-    }
-
-    // 2) نظام الاختصارات (Shortcuts)
     const content = message.content?.trim();
     if (!content) return;
 
-    const allShortcuts = readJson(SHORTCUTS_FILE, {});
-    const guildShortcuts = allShortcuts[message.guild.id];
-    if (!guildShortcuts) return;
+    const authorId = message.author.id;
+    const displayName = message.member?.displayName || message.author.username;
+    const avatarURL = message.author.displayAvatarURL({ extension: 'png', size: 256 });
 
-    const args = content.split(/\s+/);
-    const trigger = args.shift();
-    const commandKey = guildShortcuts[trigger];
-    if (!commandKey) return;
+    // حذف رسالة العضو الأصلية
+    await message.delete().catch(() => {});
 
-    const handler = client.shortcutHandlers?.get(commandKey);
-    if (handler) {
-      await handler(message, args).catch((err) => {
-        console.error(`Shortcut error (${commandKey}):`, err);
-      });
-    }
+    // أزرار الإدارة تحت الرسالة
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('ad_delete')
+        .setLabel('حذف الإعلان')
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId(`ad_warn_${authorId}`)
+        .setLabel('تحذير')
+        .setStyle(ButtonStyle.Secondary)
+    );
+
+    // إرسال رسالة عادية عبر الويب هوك بنفس الاسم والأفاتار + منشن تحته + أزرار الإدارة
+    await webhook
+      .send({
+        username: displayName,
+        avatarURL,
+        content: `${content}\n<@${authorId}>`,
+        components: [row]
+      })
+      .catch((err) => console.error('Webhook Send Error:', err));
   }
 };
