@@ -21,7 +21,7 @@ function saveConfig(data) {
 
 function getGuildData(guildId) {
   const data = loadConfig();
-  return data[guildId] || { channels: {}, censoredWords: [] };
+  return data[guildId] || { channels: {}, webhookWords: [] };
 }
 
 function saveGuildData(guildId, guildData) {
@@ -34,25 +34,25 @@ function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function censorText(text, words = []) {
+function applyWebhookCensor(text, words = []) {
   if (!text || !Array.isArray(words) || !words.length) return text;
 
-  let result = text;
-  for (const item of words) {
-    const word = String(item?.word || '').trim();
-    const replacement = String(item?.replacement || '').trim();
+  let output = text;
+  for (const entry of words) {
+    const word = String(entry?.word || '').trim();
+    const replacement = String(entry?.replacement || '').trim();
     if (!word || !replacement) continue;
 
-    const pattern = new RegExp(escapeRegex(word), 'giu');
-    result = result.replace(pattern, replacement);
+    const regex = new RegExp(escapeRegex(word), 'giu');
+    output = output.replace(regex, replacement);
   }
-  return result;
+  return output;
 }
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('adwebhook')
-    .setDescription('إعداد نظام إعادة إرسال الإعلانات بالويب هوك وتشفير الكلمات')
+    .setDescription('إعداد نظام إعادة إرسال الإعلانات بالويب هوك وتشفير كلماته')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageWebhooks)
     .addSubcommand((sub) =>
       sub
@@ -96,33 +96,33 @@ module.exports = {
     .addSubcommand((sub) =>
       sub
         .setName('words_add')
-        .setDescription('إضافة كلمة وتحديد شكلها بعد التشفير')
+        .setDescription('إضافة كلمة لتشفيرها في رسائل الويب هوك فقط')
         .addStringOption((opt) =>
           opt
             .setName('word')
-            .setDescription('الكلمة الأصلية اللي تبي تشفّرها')
+            .setDescription('الكلمة الأصلية')
             .setRequired(true)
         )
         .addStringOption((opt) =>
           opt
             .setName('replacement')
-            .setDescription('الكلمة بعد التشفير (مثال: ك***ة أو ****)')
+            .setDescription('الكلمة بعد التشفير')
             .setRequired(true)
         )
     )
     .addSubcommand((sub) =>
       sub
         .setName('words_remove')
-        .setDescription('حذف كلمة من قائمة التشفير')
+        .setDescription('حذف كلمة من تشفير الويب هوك')
         .addStringOption((opt) =>
           opt
             .setName('word')
-            .setDescription('الكلمة الأصلية المراد حذفها')
+            .setDescription('الكلمة الأصلية')
             .setRequired(true)
         )
     )
     .addSubcommand((sub) =>
-      sub.setName('words_list').setDescription('عرض الكلمات وبدائل التشفير الحالية')
+      sub.setName('words_list').setDescription('عرض كلمات تشفير الويب هوك')
     ),
 
   getChannelConfig(guildId, channelId) {
@@ -131,9 +131,9 @@ module.exports = {
     return cfg && cfg.enabled ? cfg : null;
   },
 
-  censorMessage(guildId, text) {
+  censorWebhookText(guildId, text) {
     const guildData = getGuildData(guildId);
-    return censorText(text, guildData.censoredWords || []);
+    return applyWebhookCensor(text, guildData.webhookWords || []);
   },
 
   async execute(interaction) {
@@ -141,7 +141,7 @@ module.exports = {
     const guild = interaction.guild;
     const guildData = getGuildData(guild.id);
     if (!guildData.channels) guildData.channels = {};
-    if (!Array.isArray(guildData.censoredWords)) guildData.censoredWords = [];
+    if (!Array.isArray(guildData.webhookWords)) guildData.webhookWords = [];
 
     if (sub === 'set') {
       const channel = interaction.options.getChannel('channel');
@@ -174,19 +174,14 @@ module.exports = {
           embeds: [
             createSuccessEmbed(
               'تم التفعيل',
-              `تم تفعيل نظام الويب هوك على ${channel} بنجاح.\n**منشن @here تلقائي:** ${mentionHere ? 'مفعّل' : 'معطّل'}\n**الخط:** تم ضبطه.`
+              `تم تفعيل نظام الويب هوك على ${channel}.\n**@here:** ${mentionHere ? 'مفعّل' : 'معطّل'}\n**الخط:** جاهز.`
             )
           ],
           ephemeral: true
         });
       } catch {
         return interaction.reply({
-          embeds: [
-            createErrorEmbed(
-              'تعذر الإعداد',
-              'تأكد من صلاحية Manage Webhooks للبوت على الروم.'
-            )
-          ],
+          embeds: [createErrorEmbed('تعذر الإعداد', 'تأكد من صلاحية Manage Webhooks للبوت.')],
           ephemeral: true
         });
       }
@@ -205,7 +200,6 @@ module.exports = {
 
     if (sub === 'status') {
       const entries = Object.entries(guildData.channels).filter(([, cfg]) => cfg?.enabled);
-
       if (!entries.length) {
         return interaction.reply({
           embeds: [createInfoEmbed('حالة الويب هوك', 'لا توجد رومات مفعّلة حالياً.')],
@@ -227,60 +221,48 @@ module.exports = {
       const word = interaction.options.getString('word').trim();
       const replacement = interaction.options.getString('replacement').trim();
 
-      if (!word || !replacement) {
-        return interaction.reply({
-          embeds: [createErrorEmbed('خطأ', 'اكتب الكلمة الأصلية والكلمة بعد التشفير.')],
-          ephemeral: true
-        });
-      }
-
-      const existingIndex = guildData.censoredWords.findIndex(
+      const idx = guildData.webhookWords.findIndex(
         (item) => String(item?.word || '').toLowerCase() === word.toLowerCase()
       );
-
-      if (existingIndex >= 0) {
-        guildData.censoredWords[existingIndex] = { word, replacement };
+      if (idx >= 0) {
+        guildData.webhookWords[idx] = { word, replacement };
       } else {
-        guildData.censoredWords.push({ word, replacement });
+        guildData.webhookWords.push({ word, replacement });
       }
-
       saveGuildData(guild.id, guildData);
 
       return interaction.reply({
-        embeds: [
-          createSuccessEmbed('تم الحفظ', `**${word}** ⬅️ **${replacement}**`)
-        ],
+        embeds: [createSuccessEmbed('تم الحفظ', `**${word}** ⬅️ **${replacement}**`)],
         ephemeral: true
       });
     }
 
     if (sub === 'words_remove') {
       const word = interaction.options.getString('word').trim();
-      guildData.censoredWords = guildData.censoredWords.filter(
+      guildData.webhookWords = guildData.webhookWords.filter(
         (item) => String(item?.word || '').toLowerCase() !== word.toLowerCase()
       );
       saveGuildData(guild.id, guildData);
 
       return interaction.reply({
-        embeds: [createSuccessEmbed('تم الحذف', `تمت إزالة **${word}** من قائمة التشفير.`)],
+        embeds: [createSuccessEmbed('تم الحذف', `تمت إزالة **${word}**.`)],
         ephemeral: true
       });
     }
 
     if (sub === 'words_list') {
-      if (!guildData.censoredWords.length) {
+      if (!guildData.webhookWords.length) {
         return interaction.reply({
-          embeds: [createInfoEmbed('الكلمات المشفّرة', 'لا توجد كلمات مضافة حالياً.')],
+          embeds: [createInfoEmbed('كلمات الويب هوك', 'لا توجد كلمات مضافة.')],
           ephemeral: true
         });
       }
 
-      const lines = guildData.censoredWords.map(
+      const lines = guildData.webhookWords.map(
         (item) => `• **${item.word}** ⬅️ **${item.replacement}**`
       );
-
       return interaction.reply({
-        embeds: [createInfoEmbed('الكلمات المشفّرة', lines.join('\n'))],
+        embeds: [createInfoEmbed('كلمات الويب هوك', lines.join('\n'))],
         ephemeral: true
       });
     }
