@@ -30,7 +30,6 @@ module.exports = {
       const displayName = message.member?.displayName || message.author.username;
       const avatarURL = message.author.displayAvatarURL({ extension: 'png', size: 256 });
 
-      // حذف الرسالة الأصلية
       await message.delete().catch(() => {});
 
       const row = new ActionRowBuilder().addComponents(
@@ -53,7 +52,6 @@ module.exports = {
         ? `@here\n<@${authorId}>`
         : `<@${authorId}>`;
 
-      // إعادة إرسال الإعلان بالويب هوك
       await webhook
         .send({
           username: displayName,
@@ -66,7 +64,6 @@ module.exports = {
         })
         .catch((err) => console.error('AdWebhook Send Error:', err));
 
-      // إرسال الخط بعد الإعلان مباشرة
       const lineContent = adConfig.line || '━━━━━━━━━━━━━━━━━━━━';
       await message.channel
         .send({ content: lineContent })
@@ -82,6 +79,17 @@ module.exports = {
       if (replyText) {
         await message.channel.send({ content: replyText }).catch((err) => {
           console.error('AutoReply Send Error:', err);
+        });
+      }
+    }
+
+    // 3) رسالة تلقائية بعد كل رسالة في الروم المحدّد
+    const afterMsgCmd = message.client.commands?.get('aftermsg');
+    if (afterMsgCmd && typeof afterMsgCmd.getChannelMessage === 'function') {
+      const afterText = afterMsgCmd.getChannelMessage(message.guild.id, message.channel.id);
+      if (afterText) {
+        await message.channel.send({ content: afterText }).catch((err) => {
+          console.error('AfterMsg Send Error:', err);
         });
       }
     }
